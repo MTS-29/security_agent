@@ -1,10 +1,6 @@
 # 01 — System Architecture: CloudTrail Triage Agent
 
-Status: v1 draft · Date: 2026-11-13 · Repo path: `/design/01-architecture.md`
-Earlier design files checked: none exist (repo has only `readme.md`; project knowledge has the 12-week handoff only). This file **defines the names** all later files must reuse. Contradictions with the handoff plan are flagged in §11.
-
-Tag legend: `[verified: link]` = read on the page this session. `[unverified]` = from memory/estimate; check before relying on it.
-
+Status: v1 draft · Date: 2026-11-13
 ---
 
 ## 0. Decisions up front (read this if nothing else)
