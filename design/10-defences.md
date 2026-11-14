@@ -2,11 +2,8 @@
 
 | | |
 |---|---|
-| Status | Design for /design, written 14 Nov 2026 (W1). Post-restart set only: built on 01 to 09 in `/design`. Nothing from the archived v1 set is used. |
 | Goal | Controls that cut attack success without hurting accuracy. |
 | Done when | One matrix shows every T- ID (02) and every payload ID (09) covered or explicitly accepted. Sections 8 and 9. |
-| Fixed inputs (Taqui) | us-east-1. Python 3.12. Slack primary. Tool server on stdio until W8, separate-Lambda decision in W9. Evals: own USD 10/month budget; CI evals on Haiku, Sonnet only for the frozen run. |
-| Runtime LLM | Claude Sonnet 5.5 on Bedrock (01 D-07); Haiku 5.5 for dev, CI and every measurement in this file. |
 
 ## 0. ID scheme
 
