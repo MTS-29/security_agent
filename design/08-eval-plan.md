@@ -1,14 +1,5 @@
 # 08 - Eval plan and judge: CloudTrail triage agent
 
-| | |
-|---|---|
-| File | `/design/08-eval-plan.md` in `MTS-29/security_agent` |
-| Status | v1.1 of the restarted design set, 14 Nov 2026. Built on `01-architecture.md` to `05-tools-and-report.md`; aligned afterwards with `06-iam.md` and `07-scenarios.md`, which were written in parallel (scenario IDs, label extensions, eval roles, X numbering). |
-| Purpose | How the agent is measured, and exactly when CI fails. |
-| Fixed inputs (Taqui) | Evals have their own USD 10/month budget outside the USD 20/month infra cap. CI evals on Haiku or Gemini, Sonnet only for the frozen final run. A full eval run under USD 5. us-east-1, Python 3.12. |
-| Not used | Anything in `archive-v1/`. No ID or conclusion from the old set appears here. |
-| Done when | One table defines every metric, its formula, threshold and cost per run: **section 4**. |
-
 ## 0. ID scheme
 
 Reused verbatim, never redefined: from 01 `C##`, `H##`, `TB#`, `AI-##`, `TG-##`, `DD-#`, `L-##`, `F-##`, `INV-#`, `D-##`, `Q-A#`, `V-A#`, `R01` to `R31`; from 02 `T-##`, `M-##`, `SF-#`, `AS-##`, `X-01` to `X-17`, `Q-T#`, `R32` to `R60`, `AI-17` to `AI-24`, `TB10`, `H25`, `H26`, `C29`; from 03 `S-#`, `G-H#`, `G-D`, `G-S`, `P-##`, `FF-##`, `X-18` to `X-25`, `Q-R#`, `R61`; from 04 `HS-##`, `PH-#`, `BU-##`, `STOP-##`, `FC-##`, `RV-01` to `RV-10`, `SP-#`, `X-26` to `X-39`, `Q-H#`, `V-H#`, `R62` to `R80`; from 05 `TL-##`, `TY-##`, `MN-##`, `FN-##`, `EV-##`, `CF-##`, `RV-11` to `RV-14`, `X-40` to `X-54`, `Q-C#`, `V-C#`, `R81` to `R95`; from 06 `RL-##`, `AL-##`, `X-55` to `X-66`; from 07 `SC-##`, `BN-##`, `EP-##`, `CP-#`, `X-70` to `X-85`, `Q-S#`.
