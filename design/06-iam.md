@@ -1,13 +1,4 @@
 # 06 - Least-privilege IAM
-
-| | |
-|---|---|
-| File | `/design/06-iam.md` in `MTS-29/security_agent` |
-| Status | v1 of the restarted design set, 14 Nov 2026. Written from the post-restart 01 to 05 only. |
-| Purpose | Minimal permissions for every role in 01, each allowed action mapped to a tool (TL-##) or pipeline step (H##, DD-#, L-##), with explicit denies, permission boundaries, and a validation procedure. |
-| Done when | No allowed action lacks a mapped use. Checked in section 11: 0 orphans across 14 roles. |
-| Fixed inputs | us-east-1. Python 3.12. Slack primary. Tool server on stdio until W8, separate-Lambda decision in W9 (D-13). Evals: own USD 10/month budget; CI evals on Haiku (or Gemini), Sonnet only for the frozen run. Runtime model Sonnet 5.5 on Bedrock through the `us.` inference profile (D-07), no in-region inference in us-east-1 (01 section 10.3). |
-
 ## 0. ID scheme
 
 IDs from earlier files are reused verbatim: C01 to C29, H01 to H26, TB0 to TB10, AI-01 to AI-24, TG-01 to TG-09, DD-1 to DD-5, L-01 to L-14, F-##, INV-#, D-##, T-01 to T-39, M-01 to M-40, P-01 to P-14, S-1 to S-9, FF-##, HS/PRE/RUN/FC-## (04), TL-01 to TL-07, MN-01 to MN-16, FN-## (05). R01 to R95 stay with their files.
