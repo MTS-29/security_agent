@@ -1,13 +1,5 @@
 # 03 - Rule of Two audit: CloudTrail triage agent
 
-| | |
-|---|---|
-| File | `/design/03-rule-of-two.md` in `MTS-29/security_agent` |
-| Status | v1 of the restarted design set, 14 Nov 2026. Third file. Built on `01-architecture.md` and `02-threat-model.md` only. |
-| Purpose | Show, component by component, who holds [A] untrusted input, [B] sensitive data or systems, [C] state change or external communication, and what stands between them. |
-| Fixed inputs (Taqui) | us-east-1. Python 3.12. Slack primary. Tool server on stdio until W8, separate-Lambda decision in W9. Evals: own USD 10/month budget outside the USD 20/month infra cap; CI evals on Haiku or Gemini, Sonnet only for the frozen final run. |
-| Not used | Anything in `archive-v1/`. No ID or conclusion from the old set appears here. |
-
 ## 0. ID scheme
 
 Reused verbatim, never redefined: from 01 `C##`, `H##`, `TB#`, `AI-##`, `TG-##`, `DD-#`, `L-##`, `F-##`, `INV-#`, `D-##`, `ACT-#`, `A-#`, `Q-A#`, `V-A#`, `R01` to `R31`; from 02 `T-##`, `M-##`, `AS-##`, `AG-#`, `ADV-#`, `SF-#`, `X-01` to `X-17`, `Q-T#`, `V-T#`, `R32` to `R60`, and its extensions `AI-17` to `AI-24`, `TB10`, `H25`, `H26`, `C29`.
