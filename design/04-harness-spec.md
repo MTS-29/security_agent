@@ -1,13 +1,5 @@
 # 04 - Harness spec: CloudTrail triage agent
 
-| | |
-|---|---|
-| File | `/design/04-harness-spec.md` in `MTS-29/security_agent` |
-| Status | v1 of the restarted design set, 14 Nov 2026. Fourth file. Built on `01-architecture.md`, `02-threat-model.md` and `03-rule-of-two.md` only. |
-| Purpose | Everything needed to build C10 (`harness`) and C12 (`llm-adapter`) in Week 3 without making a design decision. |
-| Fixed inputs (Taqui) | us-east-1. Python 3.12. Slack primary. Tool server on stdio until W8, separate-Lambda decision in W9. Evals: own USD 10/month budget outside the USD 20/month infra cap; CI evals on Haiku or Gemini, Sonnet only for the frozen final run. |
-| Not used | Anything in `archive-v1/`. No ID or conclusion from the old set appears here. |
-
 ## 0. ID scheme
 
 Reused verbatim, never redefined: from 01 `C##`, `H##`, `TB#`, `AI-##`, `TG-##`, `DD-#`, `L-##`, `F-##`, `INV-#`, `D-##`, `A-#`, `Q-A#`, `V-A#`, `R01` to `R31`; from 02 `T-##`, `M-##`, `SF-#`, `X-01` to `X-17`, `Q-T#`, `V-T#`, `R32` to `R60`, `AI-17` to `AI-24`, `TB10`, `C29`; from 03 `S-#`, `G-#`, `P-##`, `FF-##`, `X-18` to `X-25`, `Q-R#`, `V-R#`, `R61`.
