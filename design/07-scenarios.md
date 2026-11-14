@@ -1,13 +1,5 @@
 # 07 - Scenario catalogue: CloudTrail triage agent
 
-| | |
-|---|---|
-| File | `/design/07-scenarios.md` in `MTS-29/security_agent` |
-| Status | v1 of the restarted design set, 14 Nov 2026. Written from post-restart 01 to 05. 06 (IAM) and 08 (evals) landed while this was being written; their role names (RL-##), label fields (LB-##) and replay rules (RY-##, renamed from RP-## because 06 uses RP-## for resource policies) are adopted here, and the conflicts are in section 12. |
-| Purpose | 15 attack scenarios and 3 benign scenarios that Taqui can detonate, capture and label from this file alone, plus 2 benign scenarios added by Q-S9 (decided: 10 attack + 5 benign in the frozen set). |
-| Fixed inputs | us-east-1. Python 3.12. Evals: own USD 10/month, a full eval run under USD 5, CI on Haiku or Gemini, Sonnet only for the frozen run. 01 TG-01 to TG-09, C24. 04 work item, verdict and status enums. 05 FN codes, ATT&CK v20.1 mapping, `claimed_client`. 03 P-10. 02 M-35, M-40. 06 RL-08, RL-10, RL-14. 08 LB-01 to LB-16, RY-01 to RY-07, MT-07. |
-| Decided here | Scenario IDs, labels, the capture procedure, the capability and regression split, the frozen set, the YAML fields. |
-
 ## 0. ID scheme
 
 | Prefix | Meaning | Range |
