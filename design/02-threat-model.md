@@ -1,13 +1,5 @@
 # 02 - Threat model: CloudTrail triage agent
 
-| | |
-|---|---|
-| File | `/design/02-threat-model.md` in `MTS-29/security_agent` |
-| Status | v1 of the restarted design set, 14 Nov 2026. Second file. Built on `01-architecture.md` only. |
-| Purpose | Every way an attacker can abuse this agent, ranked, with an ID per threat (T-01 to T-39) that files 03 to 10 can cite. |
-| Fixed inputs (Taqui) | us-east-1. Python 3.12. Slack primary. Tool server on stdio until W8, separate-Lambda decision in W9. Evals: own USD 10/month budget outside the USD 20/month infra cap; CI evals on Haiku or Gemini, Sonnet only for the frozen final run. |
-| Not used | Anything in `archive-v1/`. No ID or conclusion from the old set appears here. |
-
 ## 0. ID scheme
 
 Reused from 01 verbatim, never redefined here: `C##`, `H##`, `TB#`, `AI-##`, `TG-##`, `DD-#`, `L-##`, `F-##`, `INV-#`, `D-##`, `ACT-#`, `Q-A#`, `V-A#`, `R01` to `R31`.
