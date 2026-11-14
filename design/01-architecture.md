@@ -1,13 +1,5 @@
 # 01 - System architecture: CloudTrail triage agent
 
-| | |
-|---|---|
-| File | `/design/01-architecture.md` in `MTS-29/security_agent` |
-| Status | v1 of the restarted design set, 14 Nov 2026. First file; nothing earlier to be consistent with. |
-| Purpose | Name every component, hop and trust boundary so files 02 to 10 can cite them verbatim. |
-| Fixed inputs (Taqui) | us-east-1. Python 3.12. Slack primary. Tool server on stdio until W8, separate-Lambda decision in W9. Evals: own USD 10/month budget outside the USD 20/month infra cap; CI evals on Haiku or Gemini, Sonnet only for the frozen final run; a full eval run under USD 5. |
-| Decided here | Runtime LLM (section 10). Everything tagged D-## (section 11). |
-
 ## 0. ID scheme (cite these verbatim)
 
 | Prefix | Meaning | Defined in | Range used here |
