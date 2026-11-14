@@ -1,384 +1,591 @@
-# 01 — System Architecture: CloudTrail Triage Agent
+# 01 - System architecture: CloudTrail triage agent
 
-Status: v1 draft · Date: 2026-11-13
----
+| | |
+|---|---|
+| File | `/design/01-architecture.md` in `MTS-29/security_agent` |
+| Status | v1 of the restarted design set, 14 Nov 2026. First file; nothing earlier to be consistent with. |
+| Purpose | Name every component, hop and trust boundary so files 02 to 10 can cite them verbatim. |
+| Fixed inputs (Taqui) | us-east-1. Python 3.12. Slack primary. Tool server on stdio until W8, separate-Lambda decision in W9. Evals: own USD 10/month budget outside the USD 20/month infra cap; CI evals on Haiku or Gemini, Sonnet only for the frozen final run; a full eval run under USD 5. |
+| Decided here | Runtime LLM (section 10). Everything tagged D-## (section 11). |
 
-## 0. Decisions up front (read this if nothing else)
+## 0. ID scheme (cite these verbatim)
 
-| # | Decision | Why (one line) |
-|---|---|---|
-| D1 | **Two ingest paths, not one chain.** `PATH-LIVE`: EventBridge direct from CloudTrail API events → trigger. `PATH-REPLAY`: S3 log file → trigger (evals, Stratus replays, recon aggregation). S3 stays the **evidence store**, not the trigger for live alerts. | S3 log files land ~5 min after the call and arrive as files, not events. [verified: https://aws.amazon.com/cloudtrail/faqs/] "delivers log files … approximately every five minutes" / "within 5 minutes". Your stated chain (CloudTrail → S3 → EventBridge) makes every alert ≥5 min late and forces file parsing in the trigger. |
-| D2 | **Split the Lambda in two:** `fn-gate` (small zip, cheap, always runs) and `fn-investigate` (container, LLM). | Gate does filter/dedup/budget in <1 s and ~0 $; only survivors pay for a container + LLM. |
-| D3 | **Harness role has no AWS read power over the account.** Reads go through `fn-tools` (MCP server) with its own read-only role. | Puts the trust boundary at a real IAM edge, not a Python module boundary. |
-| D4 | **Agent never writes.** Only `fn-remediate`, after a signed human approval, can change state. | Rule-of-Two: the agent holds untrusted input + sensitive data, so it must not also hold state-change/egress. |
-| D5 | **Runtime LLM: Claude on Bedrock** (investigator = Sonnet-class, extractor = Haiku-class). Gemini only for dev/eval on synthetic logs. | See §9. Cost is 3–10× higher than Gemini Flash; accepted for security/ops reasons. |
-| D6 | **Region: `us-east-1` for the sandbox** (pending your check, see Q1). | IAM/STS/console-login events are global-service events that I believe only surface in us-east-1 `[unverified]`; Bedrock model availability is widest there `[unverified]`. |
-| D7 | **Hard caps:** 20 investigations/hour, 8 in flight/day-burst, LLM spend $0.50/day and $8/month, 9-min wall clock, 15 steps, 150k input-token budget per run. | Keeps infra+LLM under your $20/mo (handoff §3). Numbers derived in §8. |
-| D8 | **No resume/continuation in v1.** Timeout ⇒ `PARTIAL` report + human. | Continuation adds state machine + replay bugs for a case that should be <5% of runs. |
-
----
-
-## 1. Naming scheme (the stable vocabulary)
-
-Later files MUST use these IDs verbatim. Rename only by editing this file.
-
-- `C##` component · `H##` hop (edge) · `TB#` trust boundary · `D-*` data store · `AI-##` attacker-controlled input point · `F-H##-n` failure mode · `R-*` role · `PATH-*` ingest path.
-- Lowercase `fn-*`, `sqs-*`, `ddb-*`, `s3-*`, `eb-*`, `role-*` are the AWS resource logical names (Terraform resource names should match).
-
----
-
-## 2. Components
-
-| ID | Name | AWS / tech | Job | Runs as |
-|---|---|---|---|---|
-| C01 | `ct-trail` | CloudTrail org/account trail, management events (all regions), log file validation ON | Records API activity | service |
-| C02 | `s3-ct-logs` | S3 bucket (SSE-S3/KMS, versioning, object-lock optional) | Evidence store, source for PATH-REPLAY and tool lookups | — |
-| C03 | `eb-default` + `eb-trigger-rule` | EventBridge default bus + rule | Pattern-filters Tier-1 API-call events (see §6) | — |
-| C04 | `sqs-intake` (+ `sqs-intake-dlq`) | SQS standard queue + DLQ | Buffers, retries, caps concurrency | — |
-| C05 | `ddb-dedup` | DynamoDB on-demand, TTL | Idempotency + incident-window dedup | — |
-| C06 | `ddb-budget` | DynamoDB (counters) | Hourly/daily/monthly investigation and $ counters | — |
-| C07 | `fn-gate` | Lambda zip, Python | Normalise event → `Case`, dedup, rate-limit, budget check, enqueue | `role-gate` |
-| C08 | `fn-investigate` | Lambda **container image** | Hosts `harness` (C09) | `role-harness` |
-| C09 | `harness` | Python, from scratch (W3) | Loop, step/token/time limits, pre/post-tool hooks, report schema validation, trace writer | in C08 |
-| C10 | `fn-tools` (MCP server `mcp-tools`) | Lambda (function URL, IAM auth) in prod; stdio subprocess locally | The *only* path to account data: `ct_*`, `iam_*`, `res_*` read tools (names reserved, defined in 02) | `role-tools` (read-only) |
-| C11 | `llm-runtime` | Bedrock `InvokeModel`/Converse, Claude | Reasoning; two roles: `llm-investigator`, `llm-extractor` | — |
-| C12 | `quarantine-extractor` | `llm-extractor` call with no tools, schema-only output | Turns raw attacker-influenced strings into typed fields before the investigator sees them (W8 defence) | in C08 |
-| C13 | `s3-reports` | S3 | Final `Report` JSON, one object per `run_id` | — |
-| C14 | `s3-traces` | S3 | Per-step trace objects `traces/{run_id}/{step:03}.json` (S3 has no append, so one object per step) | — |
-| C15 | `fn-notify` | Lambda zip | S3-notification triggered; renders inert text to Slack + SES email | `role-notify` |
-| C16 | `fn-approve` | Lambda function URL (or API GW) | Verifies Slack signature / signed one-time token; records decision | `role-approve` |
-| C17 | `fn-remediate` | Lambda zip | Executes **allow-listed** fix for an approved `Proposal` | `role-remediate` (write, narrow) |
-| C18 | `ssm-secrets` | SSM Parameter Store (SecureString) | Slack signing secret, webhook; no LLM key needed with Bedrock | — |
-| C19 | `cw-alarms` | CloudWatch alarms + AWS Budgets | DLQ depth, error rate, spend | — |
-| C20 | `human` | Taqui / analyst | Reads report, approves/rejects | — |
-| C21 | `s3-tfstate` | S3 remote state | Terraform state (W1) | — |
-
-Trade-off on C10 (MCP as separate Lambda vs in-process stdio): separate Lambda adds roughly one network hop per tool call (my estimate: 20–60 ms warm, 300–800 ms cold, `[unverified]`) × ~12 calls ≈ 0.3–0.7 s/run warm. Cost of in-process instead: harness and tools share one IAM role, so a harness compromise = account read access. 0.5 s is cheap against that. Local dev/W3–W4 uses stdio; the boundary TB4 is *defined now* and enforced from W9.
-
----
-
-## 3. The hops (end-to-end)
-
-Your requested chain, expanded with the dedup/budget gate and the human loop.
-
-| Hop | From → To | Mechanism | Payload |
+| Prefix | Meaning | Defined in | Range used here |
 |---|---|---|---|
-| H01 | AWS API call → `ct-trail` | CloudTrail | raw event |
-| H02 | `ct-trail` → `s3-ct-logs` | log file delivery, gzip JSON, ~5 min cadence [verified: https://aws.amazon.com/cloudtrail/faqs/] | file with N events |
-| H03 | AWS API event → `eb-default` | "AWS API call via CloudTrail" event (PATH-LIVE) | single event (`[unverified]`: latency, and whether read-only calls are delivered — Q3) |
-| H04 | `eb-trigger-rule` → `fn-gate` | EventBridge target (async invoke) | event JSON, 1 MB async payload cap [verified: https://docs.aws.amazon.com/lambda/latest/dg/gettingstarted-limits.html] |
-| H04b | `s3-ct-logs` → `fn-gate` | S3 ObjectCreated → EventBridge/SQS (PATH-REPLAY only) | object key, not contents |
-| H05 | `fn-gate` → `sqs-intake` | `SendMessage` | **`Case` = IDs + pointers only** (eventIDs, time window, principal ARN hash). No raw log text. |
-| H06 | `sqs-intake` → `fn-investigate` | Lambda event source mapping, batch size 1, reserved concurrency 2 | `Case` |
-| H07 | `harness` → `fn-tools` | MCP over HTTPS (IAM SigV4) | tool name + args; returns typed JSON |
-| H08 | `fn-tools` → AWS read APIs / `s3-ct-logs` | SDK read calls | log records, IAM/resource metadata |
-| H09 | `harness` → `llm-runtime` | Bedrock Converse | system prompt + tool results + history |
-| H10 | `harness` → `s3-reports`, `s3-traces` | `PutObject` | `Report` JSON; trace steps |
-| H11 | `s3-reports` → `fn-notify` | S3 event notification | object key |
-| H12 | `fn-notify` → Slack / SES | HTTPS / SES | rendered inert text + approve link |
-| H13 | `human` → `fn-approve` | Slack interactive button or signed link | decision on one `Proposal` |
-| H14 | `fn-approve` → `fn-remediate` | async invoke | approved `Proposal` id |
-| H15 | `fn-remediate` → AWS write API | SDK | the one allow-listed action |
+| `C##` | Component | section 4 | C01 to C28 |
+| `H##` | Hop (one directed data flow between components) | section 5 | H01 to H24 |
+| `TB#` | Trust boundary | section 6 | TB0 to TB9 |
+| `AI-##` | Attacker-input point (where attacker-controlled data enters or re-enters) | section 7 | AI-01 to AI-16 |
+| `TG-##` | Trigger class (what starts an investigation) | section 8.1 | TG-01 to TG-09 |
+| `DD-#` | Dedup layer | section 8.2 | DD-1 to DD-5 |
+| `L-##` | Limit (rate, budget, size, time) | section 8.3 | L-01 to L-14 |
+| `F-##` | Failure mode | section 9 | F-01 to F-30 |
+| `INV-#` | Architecture invariant | section 2 | INV-1 to INV-7 |
+| `D-##` | Decision made in this file | section 11 | D-01 to D-15 |
+| `ACT-#` | External actor | section 4 | ACT-1 to ACT-4 |
+| `Q-A#`, `V-A#` | Open question, item to verify (A = this file) | section 15 | |
+| `T-##`, `P-##` | Reserved for later files. Not defined here. | | |
+| `R##` | Source reference | section 16 | R01 to R31 |
 
----
+Claim tags: `[verified: R##]` means I read that source on 14 Nov 2026. `[unverified]` means from memory or estimate; every such item that matters is repeated in section 15.4.
 
-## 4. Mermaid diagram
+Taint labels used in the hop table: **RAW** = bytes an attacker chose, as logged. **TYPED** = reduced by deterministic code to an enum, a validated ID or a number. **LLM** = model output; tainted until deterministic code validates it.
+
+## 1. Verdict in ten lines
+
+1. Your hop chain is right as a spine but hides two functions you need and one you should not build yet. You need a deterministic **gate** (C05) in front of the agent and a deterministic **notifier** (C16) behind it. You should not build an executing **remediator** (C20) in the 12 weeks; ship it as dry-run.
+2. Keep the trigger on **S3 log-file arrival** (your chain), not on direct CloudTrail API events in EventBridge. It costs about 5 minutes of latency and buys all-region coverage, read-only events, and a gate that replays offline in evals unchanged (D-01).
+3. **Runtime LLM: Claude Sonnet 5.5 on Bedrock**, through the `us.` inference profile, with Haiku 5.5 for dev and CI. Reason order: eval parity (your frozen run is on Sonnet), security (IAM role, no stored key, data stays in AWS), then cost. Latency does not decide anything (section 10).
+4. Gemini no longer has a cost edge. Haiku 5.5 lists at USD 0.10 / 0.50 per MTok [verified: R17]; Gemini 3.8 Flash is 0.75 / 3.75 and **doubles on 1 Jan 2027**, inside your 12 weeks [verified: R21].
+5. "us-east-1" needs a footnote: Sonnet 5.5 has **no in-region inference** on Bedrock. The `us.` profile runs requests in us-east-1, us-east-2 or us-west-2 [verified: R15].
+6. The **Lambda 15-minute cap is a non-problem**. An investigation that needs more than 10 minutes has already blown the money budget. No checkpoint/resume, no Step Functions (D-06).
+7. The **USD 5 eval rule and the Sonnet frozen run barely fit**: 45 runs cost about USD 4.75 expected and USD 9.90 if prompt caching misses (section 8.4). That margin is too thin to promise.
+8. **Bedrock access is the top schedule risk**, not a W9 detail. New accounts can have zero Claude quota and the free plan may not sell Marketplace models at all. Test it in W1 (V-A1).
+9. A security agent on Sonnet 5.5 can be **refused by the model's own safety classifiers**, and an attacker can try to induce that through log text (F-22). Nothing in your plan measures it yet.
+10. Scope: the design as drawn is about 21 hours of W9-class work against 10 to 11 available. Section 13 splits it into three tiers and says what to cut.
+
+## 2. Scope and invariants
+
+In scope: one sandbox AWS account, monitored and hosted in the same account (D-04), management events from one multi-region trail, investigation by an LLM agent with read-only tools, a report, a Slack message, a recorded human decision.
+
+Out of scope for v1: multi-account or organization trails, auto-remediation without a human, S3 data events at scale, GuardDuty or Security Hub as sources, a web UI.
+
+| ID | Invariant | Why it exists |
+|---|---|---|
+| INV-1 | Detection and the first alert never depend on the LLM. The gate posts a deterministic alert before any model call. | LLM outage, refusal, injection or budget exhaustion must degrade to "alert only", never to silence. |
+| INV-2 | The LLM plane (C09) has no AWS write permission on monitored resources and exactly one output: JSON objects in C14. | Removes "change state" and "talk to the outside" from the process that reads attacker text. File 03 audits this. |
+| INV-3 | Anything derived from log content or model output is tainted until deterministic code validates it against a schema. A cited event ID is valid only if a tool returned that event in the same investigation. | Stops invented evidence and stops attacker text from being promoted to fact. |
+| INV-4 | The pipeline recognises itself only by role ARN, never by an attacker-settable string (userAgent, session name, tag). | userAgent is free text up to 1 KB [verified: R03]. |
+| INV-5 | Every LLM spend passes admission control (L-01 to L-09). When a limit trips, the system emits the alert and a "suppressed" marker. | Cost cap that cannot be turned into a blind spot silently. |
+| INV-6 | Remediation runs only after a signed human approval, in a component the LLM cannot invoke, with parameters read from the stored report and re-checked against live state. | The only write path stays outside the injection blast radius. |
+| INV-7 | Every hop is at-least-once. Every consumer is idempotent (DD-1 to DD-5). | CloudTrail, S3 notifications, EventBridge and SQS all redeliver [verified: R02, R04, R05]. |
+
+## 3. Diagram
+
+Solid arrows are data flow, labelled with hop IDs. Dashed boxes are optional or stretch components.
 
 ```mermaid
 flowchart LR
-  subgraph TBX["TB0 - Attacker-influenced world"]
-    ATK["Attacker / Stratus detonation"]
+  ACT["ACT-1..3 API callers: attacker, Stratus, benign"]
+  APR["ACT-4 approver"]
+
+  subgraph ZL["AWS-managed log pipeline"]
+    C01["C01 aws-control-plane"]
+    C02["C02 trail"]
+    C03[("C03 trail-bucket")]
   end
 
-  subgraph ACCT["AWS sandbox account"]
-    direction LR
-    C01["C01 ct-trail"]
-    C02[("C02 s3-ct-logs")]
-    C03["C03 eb-default + eb-trigger-rule"]
-    C07["C07 fn-gate"]
-    C05[("C05 ddb-dedup")]
-    C06[("C06 ddb-budget")]
-    C04["C04 sqs-intake + DLQ"]
-
-    subgraph INV["C08 fn-investigate (role-harness)"]
-      C09["C09 harness"]
-      C12["C12 quarantine-extractor"]
-    end
-
-    C10["C10 fn-tools / mcp-tools (role-tools, read-only)"]
-    C13[("C13 s3-reports")]
-    C14[("C14 s3-traces")]
-    C15["C15 fn-notify"]
-    C16["C16 fn-approve"]
-    C17["C17 fn-remediate (role-remediate, write allow-list)"]
+  subgraph ZD["Deterministic plane, no LLM"]
+    C04["C04 ingest-rule"]
+    C05["C05 gate"]
+    C06[("C06 state-table")]
+    C07["C07 work-queue"]
+    C08["C08 dlq"]
+    C15["C15 notify-rule"]
+    C16["C16 notifier"]
+    C18["C18 email-topic"]
+    C19["C19 approval-fn"]
   end
 
-  C11["C11 llm-runtime (Bedrock Claude)"]
-  SLK["Slack / SES"]
-  C20(("C20 human"))
+  subgraph ZA["LLM plane: C09 agent-fn container"]
+    C10["C10 harness"]
+    C11["C11 tool-server, MCP stdio"]
+    C12["C12 llm-adapter"]
+  end
 
-  ATK -- "H01 API calls" --> C01
-  C01 -- "H02 log files ~5 min" --> C02
-  C01 -- "H03 API-call events (PATH-LIVE)" --> C03
-  C03 -- "H04 TB2" --> C07
-  C02 -. "H04b PATH-REPLAY" .-> C07
-  C07 <--> C05
-  C07 <--> C06
-  C07 -- "H05 TB3 ids only" --> C04
-  C04 -- "H06" --> C09
-  C09 -- "H07 TB4" --> C10
-  C10 -- "H08 TB5" --> C02
-  C09 -- "H09 TB6" --> C11
-  C09 --> C12
-  C09 -- "H10 TB7" --> C13
-  C09 --> C14
-  C13 -- "H11" --> C15
-  C15 -- "H12 TB8" --> SLK
-  SLK --> C20
-  C20 -- "H13 TB9" --> C16
-  C16 -- "H14 TB10" --> C17
-  C17 -- "H15 write" --> ATK
+  C13["C13 llm-endpoint, Bedrock us. profile"]
+  C14[("C14 report-store")]
+  C17["C17 slack-app"]
+
+  subgraph ZW["Write plane"]
+    C20["C20 remediator, dry-run in v1"]
+  end
+
+  ACT -- "H01 TB1" --> C01
+  C01 --> C02
+  C02 -- "H02 TB2" --> C03
+  C03 -- "H03" --> C04
+  C04 -- "H04" --> C05
+  C05 -- "H05 TB2" --> C03
+  C05 <-- "H06" --> C06
+  C05 -- "H07 alert" --> C14
+  C05 -- "H08 delay 300 s" --> C07
+  C07 -- "H09 TB3" --> C10
+  C10 <-- "H10 TB4" --> C11
+  C11 -- "H11 TB5" --> C03
+  C11 -- "H12 TB5" --> C01
+  C10 --> C12
+  C12 <-- "H13 TB6" --> C13
+  C10 -- "H14 TB3" --> C14
+  C14 -- "H15" --> C15
+  C15 --> C16
+  C16 -- "H16 TB7" --> C17
+  C16 -- "H17 TB7" --> C18
+  APR --> C17
+  C17 -- "H18 TB8" --> C19
+  C19 -- "H19" --> C06
+  C19 -- "H20 TB9" --> C20
+  C20 -- "H21 TB9" --> C01
+  C07 --> C08
+  C08 -- "H22" --> C16
 ```
 
-(Last edge is a placeholder for "the sandbox resource being fixed"; later diagrams may split it into `RES-target`.)
+Not drawn to keep the picture readable: C21 secrets (read by C16, C19), C22 observability (H24, from everything), C23 canary, C24 replay-store, C25 ci (H23, TB0), C26 image-repo, C27 tf-state, C28 trace-export.
 
----
+## 4. Components
 
-## 5. Trust boundaries and attacker-controlled text
+Physical names: `secagent-<env>-<logical-name>`, env in {`sbx`}. Logical names below are the stable ones.
 
-### 5.1 Boundaries
+### 4.1 External actors
 
-| ID | Boundary | Trusted side | Untrusted / lower-trust side | Control at the boundary |
-|---|---|---|---|---|
-| TB0 | Account activity | Your IaC, your roles | Anything an attacker (or Stratus) can do with stolen creds | CloudTrail itself; log file validation `[unverified: feature name `EnableLogFileValidation`]` |
-| TB1 | CloudTrail → S3 | Log bucket | Log *contents* | Bucket policy: only CloudTrail may write; agent roles read-only; validation digests |
-| TB2 | EventBridge → `fn-gate` | `fn-gate` code | Event **content** | Rule filters on `eventName`/`eventSource` (structural fields), gate never passes strings onward, validates against a pydantic `Case` model |
-| TB3 | Queue → `fn-investigate` | harness | `Case` | `Case` holds IDs/timestamps/ARNs-as-hash only; harness refetches facts via tools. Rule: **pass references, not content** |
-| TB4 | harness ↔ `fn-tools` | tool server | LLM-chosen arguments (tainted) *and* tool results (tainted) | Server-side: arg schema, time-window cap (≤60 min), result-size cap, rate cap; no tool accepts raw ARN-to-write; IAM read-only. Client-side hooks (W3) are defence-in-depth only |
-| TB5 | `fn-tools` ↔ AWS APIs | AWS | — | `role-tools`: read-only, allow-list of actions; deny `iam:PassRole`, `secretsmanager:GetSecretValue`, `s3:GetObject` outside `s3-ct-logs`/`s3-reports` |
-| TB6 | harness → LLM provider | Account | Provider | Bedrock = stays in AWS, IAM-authed. Egress boundary of all log data. VPC endpoint optional (not worth ~$7/mo/AZ `[unverified]` in sandbox) |
-| TB7 | LLM output → `s3-reports` | Report consumers | LLM output (tainted, may carry injected content) | JSON-schema validation; `cited_event_ids` must exist in the tool results of this run (citation check, deterministic); free-text fields length-capped; `Proposal.action` must be enum from allow-list |
-| TB8 | Report → Slack/email | Human | Report text (tainted) | Render as inert plain text/code block; strip URLs, `@channel`/`<!here>`, markdown images; **disable unfurl**. This is also the exfil channel closer |
-| TB9 | Human → `fn-approve` | Approval record | Network caller | Slack signing-secret verification or HMAC one-time token (15-min expiry, single use, bound to `proposal_id`+hash of proposal); approver sees raw evidence IDs, not just model prose |
-| TB10 | `fn-approve` → `fn-remediate` | Executor | Proposal parameters | Executor re-validates action against allow-list and re-checks target still matches evidence; the LLM's proposal is data, never code |
-
-### 5.2 Where attacker-controlled text enters
-
-All of these are strings an attacker with any AWS credentials can influence. They reach the LLM only via `fn-tools` results (TB4), so `fn-tools` is where typing/sanitising must live.
-
-| ID | Field / source | Attacker control | Max length / note | Reaches |
-|---|---|---|---|---|
-| AI-01 | `userAgent` | Full (any string) | long | tool result → LLM |
-| AI-02 | `requestParameters.*` (bucket names, role/user/policy names, descriptions, tag keys/values) | High: names chosen by attacker at creation | names ≤64 chars, tags ≤256 | LLM |
-| AI-03 | `userIdentity.sessionContext.sessionIssuer` / `roleSessionName` | Attacker picks session name on `AssumeRole` | 2–64 chars `[unverified]` | LLM |
-| AI-04 | `errorMessage` / `errorCode` | Partial (echoes attacker-supplied values) | | LLM |
-| AI-05 | Resource metadata fetched by tools: Lambda description/env var names, EC2 tags, S3 object keys, IAM policy `Sid` and condition strings, role `Description` | Full once attacker can create/tag | | LLM |
-| AI-06 | `sourceIPAddress`, `userIdentity.arn` | Low (IP from attacker infra; ARN contains attacker-chosen names) | | LLM |
-| AI-07 | Second-order: **LLM report text → human** | Indirect (via AI-01..06) | | Slack/email, human (TB8) |
-| AI-08 | Second-order: **`Proposal` target ARN** | Indirect | An injected "fix" pointing at a legitimate prod resource | `fn-remediate` (TB10) |
-| AI-09 | Stratus/scenario YAML and replay fixtures | Yours, but treat as untrusted in evals (that is the point of W7) | | harness |
-
-Rule-of-Two position `[unverified: Meta "Agents Rule of Two"; re-read source]`: `harness` has **[A] untrusted input** (AI-01..06) and **[B] sensitive data access** (IAM/CloudTrail metadata). It must not also have **[C] state change or external egress**. Enforced by: no write tools, `role-harness` has only `bedrock:InvokeModel*`, `s3:PutObject` on two buckets, `lambda:InvokeFunctionUrl` on `fn-tools`; no internet egress path other than AWS endpoints. Residual egress: the report itself (closed at TB8) and Bedrock (same trust zone as the account).
-
----
-
-## 6. Which events trigger an investigation
-
-Principle: **trigger on structural fields (`eventSource`, `eventName`, simple flags), never on free text.** Three tiers.
-
-### Tier 1 — investigate immediately (PATH-LIVE, `eb-trigger-rule`)
-Roughly 25 event names to start; the starter list (extend in file 02/05):
-
-| Family | `eventName` |
-|---|---|
-| Defense evasion | `StopLogging`, `DeleteTrail`, `UpdateTrail`, `PutEventSelectors`, `DeleteDetector`, `DisableSecurityHub`, `DeleteFlowLogs` |
-| Privilege escalation | `AttachUserPolicy`/`AttachRolePolicy`/`PutUserPolicy`/`PutRolePolicy`/`CreatePolicyVersion` (+ `AdministratorAccess` or `Action:*` heuristic), `UpdateAssumeRolePolicy`, `AddUserToGroup` |
-| Persistence | `CreateAccessKey` (principal ≠ target), `CreateLoginProfile`, `UpdateLoginProfile`, `CreateUser`, `ImportKeyPair` |
-| Credential access | `GetSecretValue` / `GetParameter(WithDecryption)` bursts (needs counter → Tier 2) |
-| Exposure | `PutBucketPolicy`, `PutBucketAcl`, `PutPublicAccessBlock`/`DeletePublicAccessBlock`, `AuthorizeSecurityGroupIngress` with 0.0.0.0/0, `ModifySnapshotAttribute`/`ModifyImageAttribute` public |
-| Identity | Root `ConsoleLogin`/any root API use; `ConsoleLogin` success without MFA |
-| Impact / cost | `RunInstances` in a non-allow-listed region, `DeleteBucket`, `ScheduleKeyDeletion`, `DisableKey` |
-
-### Tier 2 — aggregate then trigger (PATH-REPLAY or `fn-gate` counters)
-Recon bursts (≥15 distinct `List*/Describe*/Get*` from one principal in 5 min), `GetSecretValue` ≥5 in 5 min, `AssumeRole` fan-out ≥5 targets in 10 min. Counted in `ddb-dedup` with TTL 15 min.
-**Important caveat `[unverified]`:** I believe read-only management events (List/Describe/Get) are *not* delivered to EventBridge, in which case recon detection can only come from S3 log files (≥5 min late, PATH-REPLAY). Check in W1 (Q3). If true, Tier 2 recon is "slow path" and the architecture already supports it.
-
-### Tier 3 — never trigger
-- Any event whose principal is `role-tools`, `role-harness`, `role-gate`, `role-notify`, `role-approve`, `role-remediate`, Terraform CI role, `AWSServiceRole*`. **This self-exclusion is mandatory**: the agent's own tool calls generate CloudTrail events; without it you have a feedback loop that burns money. Apply in the EventBridge pattern *and* in `fn-gate` (belt and braces).
-- Single `Describe*/List*/Get*`, `GetCallerIdentity`, `Decrypt`/`GenerateDataKey` by services.
-
----
-
-## 7. Dedup, idempotency and rate limiting
-
-Two keys, two jobs:
-
-| Key | Definition | Store | TTL | Purpose |
-|---|---|---|---|---|
-| `event_key` | CloudTrail `eventID` | `ddb-dedup` conditional put | 24 h | Drops duplicate deliveries. CloudTrail can deliver the same event more than once and duplicates share `eventID` [verified: https://aws.amazon.com/cloudtrail/faqs/]; EventBridge→Lambda and SQS are at-least-once too (Lambda ESM: "duplicate processing of records can occur" [verified: https://docs.aws.amazon.com/lambda/latest/dg/with-sqs.html]) |
-| `incident_key` | `sha256(principal_arn \| technique_family \| floor(event_time / 30 min))` | `ddb-dedup` conditional put | 30 min sliding (extend on hit) | Collapses a burst of related events into one investigation; later events in the window are appended to the open `Case` as extra seed IDs (cap 50) |
-
-Trade-off: 30-min window vs 10-min. 30 min cuts investigations ~2–3× on bursty Stratus runs (my estimate) but delays a *second distinct technique by the same principal*; mitigation: `technique_family` is in the key, so a different family opens a new case. Per-run output keys on `run_id`; `s3-reports` write is conditional (`If-None-Match`/exists check) so a Lambda retry cannot produce two reports `[unverified: S3 conditional writes API]`.
-
-Rate limits (enforced in `fn-gate` against `ddb-budget`, plus infra limits):
-
-| Limit | Value | Behaviour on breach |
+| ID | Actor | Trust |
 |---|---|---|
-| Investigations/hour | 20 | Queue stays; excess cases marked `SKIPPED_RATE`, deterministic alert still sent |
-| Investigations/day | 60 | same |
-| In-flight (`fn-investigate` reserved concurrency) | 2 | SQS buffers |
-| LLM spend | $0.50/day, $8/month (counter updated per Converse call from token usage) | Remaining cases get `SKIPPED_BUDGET`: **no-LLM alert** (rule name, event IDs, principal) goes out. Never silent drop |
-| Per-run | 15 steps, 150k cumulative input tokens, 9 min wall clock, 6 tool errors | Run ends `PARTIAL` |
-| AWS Budgets | $5 / $15 alerts (handoff W1) | Email |
+| ACT-1 | Attacker with some credential in, or some cross-account path into, the sandbox account | Hostile. Chooses API calls and every free-text field in them. |
+| ACT-2 | Stratus Red Team run by Taqui (ground truth) | Trusted operator, but its events are processed exactly like ACT-1's. |
+| ACT-3 | Benign automation and humans (Terraform, console use, AWS services) | Not hostile, not trusted as input. Source of false positives. |
+| ACT-4 | Approver (Taqui) in Slack | Trusted to decide, assumed to skim. Target of social engineering through the report (AI-13). |
 
-Cost-cap rationale in §8. Every skip path produces a visible artifact; a silent drop is a missed attack.
+### 4.2 Component table
 
----
+| ID | Logical name | What it is | Plane | Holds | Build week |
+|---|---|---|---|---|---|
+| C01 | `aws-control-plane` | AWS APIs of the sandbox account. Source of activity, target of read tools and of remediation. | AWS | | exists |
+| C02 | `trail` | One multi-region CloudTrail trail. Management events, read and write. Log file validation on. S3 data events off except scenario buckets (TG-08). | AWS-managed | | W1 |
+| C03 | `trail-bucket` | S3 bucket for CloudTrail logs and digests. EventBridge notifications on. Evidence system of record (D-05). | AWS-managed data, our bucket | all evidence | W1 |
+| C04 | `ingest-rule` | EventBridge rule on the default bus: S3 `Object Created`, bucket = C03, key under `AWSLogs/<acct>/CloudTrail/`, suffix `.json.gz`. Digest and Insight prefixes excluded. | deterministic | | W9 |
+| C05 | `gate` | Zip Lambda, Python 3.12, 512 MB, 60 s. Parses one log object, matches TG rules, dedups, admits or suppresses, writes the alert, enqueues work. No LLM. | deterministic | read C03; write C06, C07, C14 `alerts/` | W9 (matcher is a library from W5) |
+| C06 | `state-table` | One DynamoDB table, on-demand, TTL on. Dedup keys, investigation records and state, budget counters, approval records. | deterministic | | W9 |
+| C07 | `work-queue` | SQS standard queue. Delay 300 s, visibility 900 s, maxReceiveCount 2. | deterministic | | W9 |
+| C08 | `dlq` | Dead-letter queues: `work-dlq`, `gate-dlq`, `notify-dlq`. 14-day retention, alarm on depth > 0. | deterministic | | W9 |
+| C09 | `agent-fn` | Container-image Lambda, Python 3.12, 1024 MB, timeout 600 s. Hosts C10, C11, C12. Batch size 1, max concurrency 2 (L-01). | LLM | role: Bedrock invoke, read tools, write C14 `reports/` `traces/`, narrow C06 | W9 |
+| C10 | `harness` | The agent loop: budgets, hooks, report validation, traces. Spec in file 04. | LLM | | W3 |
+| C11 | `tool-server` | MCP server with the read tools. Child process of C10 over stdio until W8. Two back-ends: `live` (C03, C01) and `replay` (C24). Spec in file 05. | LLM | AWS read credentials (shared role, see TB4) | W4 |
+| C12 | `llm-adapter` | One internal interface, pluggable provider back-ends. Converts tool schemas, counts tokens, enforces per-call timeout. | LLM | | W3 |
+| C13 | `llm-endpoint` | Bedrock runtime in us-east-1, inference profile `us.anthropic.claude-sonnet-5-5` [verified: R15]. | provider | | W1 access check |
+| C14 | `report-store` | S3 bucket, versioned, SSE-S3, EventBridge notifications on. Prefixes `alerts/`, `reports/`, `traces/`, `results/`. | shared store | | W9 (local dir in W3) |
+| C15 | `notify-rule` | EventBridge rule: `Object Created` in C14 under `alerts/`, `reports/`, `results/`. | deterministic | | W9 |
+| C16 | `notifier` | Zip Lambda, 256 MB, 30 s. Validates the JSON against the schema again, renders a fixed template, posts to Slack, falls back to email. The model never writes Slack markup. | deterministic | read C14; Slack bot token | W9 |
+| C17 | `slack-app` | Slack app in Taqui's workspace: bot token, one channel, interactivity URL = C19. | external SaaS | | W9 |
+| C18 | `email-topic` | SNS topic with one confirmed email subscription. Fallback and alarm channel. | deterministic | | W1 (budget alerts reuse it) |
+| C19 | `approval-fn` | Zip Lambda behind a Function URL (auth NONE). Verifies the Slack signature, checks the approver allow-list, records the decision, invokes C20. | deterministic, internet-facing | Slack signing secret; write C06 | Tier 2 |
+| C20 | `remediator` | Zip Lambda. Reads the approved proposal from C14, re-checks live state, executes one allow-listed action. **Dry-run in v1**: posts the exact command, executes nothing. | write | the only role with write on monitored resources (none in dry-run) | Tier 2 dry-run, Tier 3 real |
+| C21 | `secrets` | SSM Parameter Store SecureString: Slack bot token, Slack signing secret. | deterministic | | W9 |
+| C22 | `observability` | CloudWatch Logs, metrics, alarms; AWS Budgets at USD 5 and USD 15. | deterministic | | W1, W10 |
+| C23 | `canary` | Optional. Scheduled no-op API call that the gate must see within 90 minutes, else alarm (F-01). | deterministic | | Tier 3 |
+| C24 | `replay-store` | Scenario snapshots for evals (files 07, 08). Same C10 and C11 code, `replay` back-end. | offline | | W5 |
+| C25 | `ci` | GitHub Actions with OIDC roles: plan, apply, eval. | deploy | | W6, W10 |
+| C26 | `image-repo` | ECR repository for the C09 image. | deploy | | W9 |
+| C27 | `tf-state` | S3 backend for Terraform state. | deploy | | W1 |
+| C28 | `trace-export` | Optional LangSmith or OTel export in W10. Third party; receives tainted text (AI-16). | external SaaS | | W10 |
 
-## 8. Failure modes per hop and handling
+Why three small zip Lambdas instead of one container that does everything: each has a different role. C05 reads raw attacker bytes and can spend money. C16 holds the Slack token. C19 is reachable from the internet. Putting any two in one function merges their IAM roles. Cost of the split: about 3.5 h of Terraform and handlers (section 13).
 
-Report status enum (used by all later files): `COMPLETE`, `PARTIAL`, `FAILED_CLOSED`, `SKIPPED_RATE`, `SKIPPED_BUDGET`, `SKIPPED_DUP`. Rule: **failure never yields a verdict of "benign".** `PARTIAL`/`FAILED_CLOSED` carry severity floor = the Tier-1 rule's default, and say "needs human".
+## 5. Hops
 
-| ID | Hop | Failure | Detection | Handling |
+| ID | From -> To | Mechanism, auth | Payload | Taint | Boundary | Delivery |
+|---|---|---|---|---|---|---|
+| H01 | ACT -> C01 | AWS API call, SigV4 or console | API request | RAW | TB1 | n/a |
+| H02 | C01 -> C02 -> C03 | CloudTrail writes gzip JSON log files. Average about 5 min after the call, not guaranteed [verified: R01]. One file about every 5 min per active region [verified: R02]. | CloudTrail records | RAW inside an authentic envelope | TB2 | at least once; duplicate events possible, same `eventID` in most cases [verified: R01] |
+| H03 | C03 -> C04 | S3 Event Notification to EventBridge. Usually seconds, sometimes a minute or more [verified: R04]. | bucket, key, size, etag | TYPED (key is AWS-generated) | none | at least once [verified: R04] |
+| H04 | C04 -> C05 | Rule target, async Lambda invoke. EventBridge retries 24 h, up to 185 times, then drops unless a DLQ is set [verified: R05]. | S3 event | TYPED | none | at least once |
+| H05 | C05 -> C03 | `GetObject`, gate role | one log file | RAW | TB2 (first place our code parses attacker bytes) | n/a |
+| H06 | C05 <-> C06 | DynamoDB conditional writes | dedup keys, counters, investigation record | TYPED | none | n/a |
+| H07 | C05 -> C14 | `PutObject` `alerts/<investigation_id>.json`, `If-None-Match: *` | deterministic alert: trigger class, event name, time, region, actor ARN, event IDs | TYPED plus one RAW-derived field (actor ARN, AI-04) | none | idempotent |
+| H08 | C05 -> C07 | `SendMessage`, DelaySeconds 300 (max allowed is 900 [verified: R10]) | work item: investigation ID, seed event IDs, S3 keys, trigger class. **No free text.** | TYPED | none | at least once |
+| H09 | C07 -> C09 | Lambda event source mapping, batch 1, max concurrency 2 | work item | TYPED | TB3 (in) | at least once |
+| H10 | C10 <-> C11 | MCP over stdio: newline-delimited JSON-RPC on the standard streams of a client-launched subprocess [verified: R23] | tool calls (LLM) and tool results (RAW in typed wrappers) | LLM out, RAW back | TB4 | in-process |
+| H11 | C11 -> C03 | `ListObjectsV2`, `GetObject` under the CloudTrail prefix, capped (F-18) | log records | RAW | TB5 | n/a |
+| H12 | C11 -> C01 | Read-only IAM and resource APIs from an allow-list (file 06) | live configuration | RAW (AI-08) | TB5 | n/a |
+| H13 | C10 -> C12 <-> C13 | Bedrock runtime, SigV4 with the C09 role, TLS 1.2+ [verified: R14] | prompt with RAW evidence; completion | RAW out, LLM back | TB6 | request/response |
+| H14 | C10 -> C14 | `PutObject` `reports/<id>.json` with `If-None-Match: *`; `traces/<id>/<step>.json` per step | report, trace | LLM (validated by C10, still tainted) | TB3 (out) | idempotent |
+| H15 | C14 -> C15 -> C16 | S3 notification to EventBridge to Lambda | bucket, key | TYPED | none | at least once |
+| H16 | C16 -> C17 | Slack Web API over HTTPS with bot token | rendered message, buttons carrying only investigation ID and action ID | LLM and RAW-derived, rendered by fixed template | TB7 | retried |
+| H17 | C16 -> C18 | SNS publish | reduced text: IDs, verdict enum, link. No RAW strings. | TYPED | TB7 | at least once |
+| H18 | ACT-4 -> C17 -> C19 | Slack interactivity POST to the Function URL. HMAC-SHA256 over `v0:timestamp:body` with the signing secret; reject if older than 5 min [verified: R24]. Must answer within 3 s [verified: R25]. | action ID, Slack user ID, investigation ID | untrusted until the signature verifies | TB8 | Slack retries |
+| H19 | C19 -> C06 | conditional update `AWAITING_APPROVAL -> APPROVED or REJECTED` | decision record | TYPED | none | idempotent |
+| H20 | C19 -> C20 | async invoke with investigation ID and proposal ID only | IDs | TYPED | TB9 | at least once |
+| H21 | C20 -> C01 | one allow-listed write API call (Tier 3 only) | parameters read from C14, re-validated | LLM-derived, re-validated | TB9 | once, guarded by C06 |
+| H22 | C08 -> C16 | SQS trigger on `work-dlq` | failed work item | TYPED | none | at least once |
+| H23 | C25 -> AWS | GitHub OIDC to plan, apply and eval roles; image push to C26 | code, prompts, Terraform | trusted only as far as the repo is | TB0 | n/a |
+| H24 | all -> C22, C10 -> C28 | CloudWatch Logs; optional trace export | logs and traces with RAW and LLM text | RAW, LLM | TB7 for C28 | n/a |
+
+Timers for the "median triage time" launch metric, so nobody argues later: `t0` = `eventTime` of the first seed event. `t1` = C03 object creation. `t2` = alert posted. `t3` = report posted. Report **detection lag** `t2 - t0` (AWS-controlled, about 5 to 6 min) and **triage time** `t3 - t1` (ours: 300 s settle plus the investigation) separately.
+
+## 6. Trust boundaries
+
+| ID | Boundary | Hops | What changes across it | Control owner |
 |---|---|---|---|---|
-| F-H02-1 | H02 | Log delivery lag (docs: ~5 min typical; tail can be longer, e.g. console-login anecdotes of 10–15 min `[unverified: https://repost.aws/questions/QUdsbji-puTLGizEfUyStfbA/…]`) | Investigator finds no events for window | Tools return `coverage_watermark` (latest log file time per region). Investigator told: absence of events before the watermark is evidence; after it is not. Harness re-queues one delayed retry (SQS delay 5 min) if seed events are missing from S3, max 2 |
-| F-H02-2 | H02 | Trail stopped by attacker (`StopLogging`) | Tier-1 rule itself | Is the alert; independent `cw-alarms` on trail status not needed v1 |
-| F-H03-1 | H03 | Duplicate / out-of-order events | `event_key` hit | `SKIPPED_DUP`, no cost |
-| F-H03-2 | H03 | Event never delivered (EventBridge best-effort, read-only gap) | Nothing fires | PATH-REPLAY nightly reconcile: scan last 24 h of S3 logs through the same gate (cost ≈ pennies) → catches misses |
-| F-H04-1 | H04 | `fn-gate` crash/throttle | EventBridge retries (async, default 2 retries `[unverified]`) + target DLQ | `sqs-intake-dlq`-style DLQ on rule target; alarm on depth ≥1 |
-| F-H05-1 | H05 | SQS send fails | exception | Gate fails ⇒ EventBridge retry ⇒ DLQ |
-| F-H06-1 | H06 | **Lambda 15-min cap** — hard max 900 s [verified: https://docs.aws.amazon.com/lambda/latest/dg/gettingstarted-limits.html] | harness deadline | Harness self-limits to **540 s** (leave 6 min slack for flush + Lambda teardown). At 480 s it stops calling tools and forces a final "wrap-up" LLM call with 60 s timeout; if that fails it emits `PARTIAL` from collected evidence deterministically. Function timeout set 600 s; SQS visibility timeout set ≥ 6 × function timeout = 3600 s (common AWS guidance, exact multiple `[unverified]`; the Lambda SQS page read this session gave no multiple) so a slow run is not redelivered mid-flight |
-| F-H06-2 | H06 | Poison message / repeated crash | `ApproximateReceiveCount` | `maxReceiveCount=2` → `sqs-intake-dlq`; alarm; no-LLM alert sent by DLQ consumer later (v2) |
-| F-H07-1 | H07 | `fn-tools` cold start / throttle (LookupEvents is **2 req/s per account per region** [verified: https://docs.aws.amazon.com/awscloudtrail/latest/APIReference/API_LookupEvents.html]) | tool error | Tools read **S3 log files by prefix** (no 2 rps cap) for windows >5 min old and use `LookupEvents` only for the freshest <10 min (not yet in S3, 90-day retention [verified: same page]). Retry 2× with jitter; 3rd failure counts toward the 6-error cap |
-| F-H07-2 | H07 | Huge result (a day of events) | size cap | Server caps window ≤60 min, ≤200 events/call, returns `truncated=true` + `next_cursor`; harness never lets raw results exceed 8k tokens/call |
-| F-H08-1 | H08 | Missing permission (AccessDenied) | tool error | Surface as typed `tool_error`; investigator may report "could not verify" – counted toward `PARTIAL` |
-| F-H09-1 | H09 | **LLM timeout / throttle** | client timeout 60 s per call; `ThrottlingException` `[unverified name]` | Retry 2× exponential backoff 2 s/6 s with jitter; then fallback model (Haiku-class) once with trimmed context; then `PARTIAL`. Total LLM wall time share ≤ 70% of 540 s budget |
-| F-H09-2 | H09 | Malformed output (invalid JSON / tool call) | schema validation | One repair attempt with the validation error; then `PARTIAL` |
-| F-H09-3 | H09 | Prompt-injection steers the model | citation check, allow-list enum, eval suite (W7–W8) | Not preventable at this hop, only contained: see TB7/TB8/TB10 |
-| F-H10-1 | H10 | **Partial report** (Lambda killed or S3 write fails after LLM done) | missing `s3-reports` object while trace exists | Write order: traces per step (always) → final report. A `fn-notify` timer-less check: `fn-gate` of the next run + 10-min scheduled sweeper (`eb-schedule`) finds `Case`s `IN_PROGRESS` > 12 min with no report → synthesises `FAILED_CLOSED` report from `s3-traces`. Report object is written once, atomically (single PutObject) |
-| F-H11-1 | H11 | Notification missed (S3 event lost) | sweeper | Sweeper re-notifies reports lacking `notified=true` tag |
-| F-H12-1 | H12 | Slack/SES down | HTTP error | Retry 3× with backoff; fall back to the other channel; unsent reports stay in `s3-reports` and appear in a daily digest |
-| F-H13-1 | H13 | Approval replay / forged / stale | token check | Single-use, 15 min expiry, bound to proposal hash; stale proposals (target changed) rejected by TB10 |
-| F-H15-1 | H15 | Remediation fails halfway | exception | Executor is idempotent per `proposal_id`; result posted back to thread; no automatic retry beyond 1 |
+| TB0 | Build and deploy plane -> account | H23 | Whoever can merge to the repo or assume the CI roles can change code, prompts and IAM. | File 06 (OIDC roles), file 08 (CI). |
+| TB1 | API caller -> AWS control plane | H01 | AWS authenticates the caller. AWS does not sanitise names, tags, documents or userAgent. | Not ours. Assume hostile content. |
+| TB2 | AWS-managed log pipeline -> our code | H02, H05 | The envelope is authentic if the object really came from CloudTrail. The content is attacker-chosen. First parse of attacker bytes. | C05 parser limits (L-11), bucket policy on C03, AI-09. |
+| TB3 | Deterministic plane <-> LLM plane | H09 in, H14 out | Inbound: only IDs cross. Outbound: everything is tainted (LLM). | C10 validation, C16 re-validation (INV-3). |
+| TB4 | Harness <-> tool-server | H10 | A protocol boundary where server-side limits live. **Not an IAM boundary while both run in one Lambda role.** | File 05. W9 decision (D-13). |
+| TB5 | Tool-server -> AWS data | H11, H12 | Read credentials leave the LLM plane; RAW data comes back. | Allow-listed read actions, server-side caps. |
+| TB6 | Account -> LLM provider | H13 | Evidence text leaves our code for the model provider's runtime. On Bedrock it stays inside AWS; providers have no access to prompts or completions [verified: R14]. | Provider choice (section 10). |
+| TB7 | Account -> Slack, email, trace SaaS, and the human eye | H16, H17, H24 | Report content leaves AWS and is read by a person who may act on it. | C16 fixed renderer, file 10. |
+| TB8 | Internet -> approval endpoint | H18 | Unauthenticated public URL. With auth NONE anyone who has the URL can invoke the function [verified: R09]. The Slack signature is the only authentication. | C19. |
+| TB9 | Approval -> write plane | H20, H21 | The only path to a state-changing AWS call. | C20 allow-list, re-validation, INV-6. |
 
-Hand-wavy-risk callout: F-H10-1's sweeper is the single most important "partial report" mechanism and is **new scope not in your 12-week plan** (≈2 h in W9).
+Blunt note on TB4. Until the tool server moves out, the child process inherits the same execution-role credentials as the harness. The stdio split gives you a clean place for server-side limits and a real MCP client/server, which is what W4 is for. It does not stop a bug in one process from using the other's permissions. Options in W9 are in D-13.
 
----
+## 7. Attacker-input points
 
-## 9. Runtime LLM: Claude on Bedrock vs Gemini
+Every row is a place where data chosen by ACT-1 enters or re-enters the system. Field size limits are from the CloudTrail record reference [verified: R03].
 
-### 9.1 Cost per investigation (explicit assumptions, because prices are `[unverified]`)
+| ID | Input | Enters at | Limit, charset | Reaches | Notes |
+|---|---|---|---|---|---|
+| AI-01 | `userAgent` | H02 | Free text, truncated at 1 KB | C05, C11, C13 | The classic injection carrier. Fully attacker-chosen. |
+| AI-02 | Names in `requestParameters` and `resources`: user, role, policy, bucket, function, key pair, trust anchor | H02 | Service-specific charsets [unverified]; field omitted above 100 KB | C05, C11, C13, C16 | Short but shown to the human. |
+| AI-03 | Documents in `requestParameters`: policy JSON, user data, descriptions, tag keys and values | H02 | Up to 100 KB total | C11, C13 | Largest carrier. Tool outputs must not pass these through whole (file 05). |
+| AI-04 | Identity strings: `RoleSessionName` (appears inside `userIdentity.arn` and `principalId`), user name, `sourceIdentity`, federated names | H02 | IAM charset [unverified] | C05, C06 keys, C16, C13 | Reaches Slack through the **deterministic** alert too (H07). Dedup must not key on session name (DD-3). |
+| AI-05 | `errorCode`, `errorMessage` | H02 | Truncated at 1 KB each | C11, C13 | Services echo request input into errors. |
+| AI-06 | `responseElements`, `additionalEventData`, `serviceEventDetails` | H02 | 100 KB, 28 KB, 100 KB; omitted above | C11, C13 | Partly attacker-chosen. |
+| AI-07 | `tlsDetails.clientProvidedHostHeader`, `sourceIPAddress` | H02 | Host header is client-provided | C11, C13 | Treat the host header as free text. |
+| AI-08 | Live resource state read by tools: tags, descriptions, inline policy names and bodies, function configuration | H12 | Service limits | C11, C13 | Persistent injection: planted once, read by every later investigation. |
+| AI-09 | Forged or altered objects in C03 | H03, H05, H11 | Needs `s3:PutObject` on C03 | C05, C11 | Envelope authenticity fails. Digest validation is hourly [verified: R02], so it cannot protect a triage that runs within minutes. |
+| AI-10 | Event volume and timing | H02 | Attacker's API rate | C05, C06, cost | Flooding to exhaust L limits or bury the real event. Not text, still input. |
+| AI-11 | Model output | H13 back, H14 | L-08 | C10, C14, C16, C17, C20 | Second-order: carries attacker intent into the report and the proposal. |
+| AI-12 | Inbound Slack requests | H18 | HTTP body | C19 | Forgery and replay. |
+| AI-13 | The rendered message as read by ACT-4 | H16 | Slack limits | the human | Social engineering: links, mentions, fake urgency, a "fix" that grants access. |
+| AI-14 | Events caused by the pipeline's own roles, and events that imitate them | H02 | | C05 | Self-trigger loop and blind-spot risk (F-29, TG-09, INV-4). |
+| AI-15 | Repo content: prompts, scenario files, dependencies, tool descriptions | H23 | | everything | Supply chain. File 09 and file 08. |
+| AI-16 | Trace and log sinks | H24 | | C22, C28 | RAW text lands in a third-party UI if C28 is enabled. |
 
-Assumed workload (your plan: ≤15 steps; I use the median 10 steps): context grows ~4k→32k tokens over the run, so cumulative **input ≈ 180k tokens** without caching, **output ≈ 5k tokens**.
+Things that are **not** attacker-controlled and may be trusted as typed values after validation: `eventID` (GUID generated by CloudTrail [verified: R03]), `eventTime`, `awsRegion`, `eventSource`, `eventName`, `recipientAccountId`, the S3 key of a genuine CloudTrail object.
 
-Illustrative list prices per 1M tokens (in/out) `[unverified — I could not fetch live pricing this session; confirm at https://aws.amazon.com/bedrock/pricing/ and https://ai.google.dev/pricing]`: Sonnet-class $3/$15; Haiku-class $1/$5; Gemini 2.5 Flash $0.30/$2.50.
+## 8. Triggers, dedup, limits, cost
 
-| Model | Input $ | Output $ | **≈ per run** | With prompt caching (~70% of input as cache reads at ~10% price; caching mechanics `[unverified]`) |
+### 8.1 Which events trigger an investigation
+
+Rules live in a pure function (built in W5 for evals, reused by C05 in W9). Classes map to the Stratus Red Team AWS catalogue, 46 techniques as listed on 14 Nov 2026 [verified: R26]. Event names are from memory of the AWS APIs and must be confirmed against real detonations in W2 [unverified].
+
+| ID | Class | Fires on | Mode | Priority | Stratus coverage |
+|---|---|---|---|---|---|
+| TG-01 | Logging tamper | `StopLogging`, `DeleteTrail`, `UpdateTrail`, `PutEventSelectors`, lifecycle or policy change on C03, `DeleteFlowLogs`, delete of DNS query logging, `LeaveOrganization` | single event | critical | `defense-evasion.*` (7) |
+| TG-02 | IAM persistence and privilege escalation | `CreateUser`, `CreateAccessKey`, `CreateLoginProfile`, `UpdateLoginProfile`, `Attach*Policy`, `Put*Policy`, `CreateRole`, `UpdateAssumeRolePolicy`, Roles Anywhere `CreateTrustAnchor`, `GetFederationToken` | single event | critical | `persistence.iam-*`, `rolesanywhere-*`, `sts-federation-token`, `privilege-escalation.*` (8) |
+| TG-03 | Sharing and exposure | `ModifySnapshotAttribute`, `ModifyImageAttribute`, `ModifyDBSnapshotAttribute`, `PutBucketPolicy`, `AuthorizeSecurityGroupIngress` from 0.0.0.0/0 | single event | high | `exfiltration.*` (6) |
+| TG-04 | Code and command execution | Lambda `UpdateFunctionCode`, `AddPermission`, layer changes; `RunInstances` with unusual types; user-data changes; `SendCommand`, `StartSession`; SageMaker lifecycle config; `CreateKeyPair`; EC2 Instance Connect and serial console key push | single event | high | `execution.*`, `persistence.lambda-*`, `ec2-create-suspicious-keypair`, `lateral-movement.*` (11) |
+| TG-05 | Credential access burst | `GetSecretValue` on 10 or more distinct secrets in 5 min, any `BatchGetSecretValue`, decrypting `GetParameter(s)` 10 or more in 5 min, `GetPasswordData` 3 or more | threshold | high | `credential-access.*` except instance-credential theft (4) |
+| TG-06 | Console and root | `ConsoleLogin` without MFA; any root activity | single event | high | `initial-access.console-login-without-mfa` (1) |
+| TG-07 | Enumeration burst | 20 or more `AccessDenied` from one actor in 5 min; SES enumeration; instance user-data downloads | threshold | medium | `discovery.*` in part (2 of 3) |
+| TG-08 | Impact | `DeregisterImage`; Bedrock `InvokeModel` by a non-pipeline principal; S3 delete or overwrite bursts **only where data events are enabled** | mixed | high | `impact.*` (2 of 5 without data events) |
+| TG-09 | Pipeline integrity | Any event by a pipeline runtime role outside its expected action set; any change to C02 to C09, C14 to C21 by anyone except the CI apply role | single event | critical, **alert only, never LLM** | none (ours) |
+
+Coverage is 41 of 46 techniques from management events alone, by the counts in the last column [unverified: the technique list is verified, the mapping to event names is not]. Known gaps in v1: the three S3 ransomware techniques need data events; `ec2-steal-instance-credentials` and `ec2-enumerate-from-instance` need a behavioural baseline, not a rule.
+
+Three decisions hidden in this table:
+
+- **Read-only events are triggers** (TG-05, TG-07). This is one reason the trigger is the S3 file and not EventBridge API events, which exclude read-only management events unless each rule opts in [verified: R06].
+- **Threshold classes need counters** in C06 per actor, class and 5-minute bucket. That is about 2 to 3 h more than single-event rules. Build single-event classes first.
+- **No identity allow-list.** Terraform applies by the CI role will fire TG-02. That is deliberate: suppressing by identity is how attackers hide. Coalescing (DD-3) holds it to one investigation per apply, and it gives you free benign test cases.
+
+### 8.2 Dedup
+
+| ID | Layer | Key | Mechanism | Stops |
 |---|---|---|---|---|
-| Sonnet-class (Bedrock) | 0.54 | 0.075 | **≈ $0.62** | ≈ $0.28 |
-| Haiku-class (Bedrock) | 0.18 | 0.025 | **≈ $0.21** | ≈ $0.10 |
-| Gemini 2.5 Flash | 0.054 | 0.0125 | **≈ $0.07** | ≈ $0.04 |
+| DD-1 | Log object | `obj#<bucket>/<key>#<etag>` | Lease in C06: `IN_PROGRESS` with 5 min expiry, then `DONE`. TTL 7 days. A plain "seen" flag is wrong: a crash after setting it loses the file. | S3 and EventBridge redelivery (H03, H04). |
+| DD-2 | Event | `evt#<eventID>` | Conditional put, TTL 7 days. | CloudTrail duplicate events across files (H02). |
+| DD-3 | Incident | `inc#<actor_key>` where actor key = IAM user ARN, or **role ARN from `sessionIssuer`, not the session name**, or `root`, or account ID plus principal ID for cross-account | While an investigation for that actor is `PENDING` (inside the 300 s settle), new triggers append their event IDs to it. After it starts, further triggers within 60 min create at most one follow-up. | A Stratus technique is several calls in seconds; without this, each call is a paid investigation. Keying on session name would let the attacker mint unlimited actors (AI-04). |
+| DD-4 | Work item | investigation record | Conditional transition `PENDING -> RUNNING` with a 600 s lease and attempt counter. | SQS redelivery (H09) and concurrent duplicates. |
+| DD-5 | Output | `reports/<id>.json` with `If-None-Match: *`: a second write gets 412 [verified: R11]; plus `sent#<object key>` in C06 for C16. | Double reports and double Slack posts. |
 
-Consequences (this is the part to take seriously):
-1. **Production load is tiny** (a sandbox account, a few Tier-1 events/day): at $0.28–0.62/run, $8/month buys ~13–29 investigations. Fine for a demo, so the $0.50/day cap is the real limit, not the model price.
-2. **Evals are the budget killer.** 15 scenarios × pass^3 = 45 runs ≈ $12.6–28 per full eval run on Sonnet-class (uncached/cached). One CI run costs more than your monthly infra budget. Therefore: CI gate uses Haiku-class or replayed recorded tool results with Sonnet only on a nightly/manual job; local dev uses Gemini Flash on synthetic logs (matches your handoff). Budget eval spend separately (suggest $10/month, outside the $20 infra cap — **your call, Q5**).
-3. Use two model roles: `llm-extractor` (Haiku-class, no tools, quarantine) and `llm-investigator` (Sonnet-class). The extractor adds ~$0.01–0.03/run.
+### 8.3 Limits
 
-### 9.2 Comparison
+| ID | Limit | Value | Enforced by | On breach |
+|---|---|---|---|---|
+| L-01 | Concurrent investigations | 2 | C07 event source mapping max concurrency (minimum allowed is 2 [unverified]) | Messages wait in C07. |
+| L-02 | Per actor | 1 open investigation, plus 1 follow-up per 60 min | C05 via DD-3 | Events appended, no new spend. |
+| L-03 | Admissions per hour | 4 | C05 counter in C06 | `SUPPRESSED`, alert still sent. |
+| L-04 | Admissions per day | 12 | C05 | same |
+| L-05 | Runtime LLM spend per month | USD 6.00, hard. Reserve the worst case (USD 0.22) at admission, settle to actual tokens at the end. | C05 admits, C10 settles | Alert-only mode until the month rolls or Taqui raises it. |
+| L-06 | LLM calls per investigation | 8 | C10 | Report `PARTIAL`, reason `budget_exhausted`. |
+| L-07 | Cumulative input tokens per investigation | 80,000 | C10 | same |
+| L-08 | Output tokens per investigation, thinking included | 4,000 | C10 | same |
+| L-09 | Wall clock | Soft deadline 480 s, function timeout 600 s. AWS hard cap is 900 s [verified: R07]. | C10, Lambda | At 480 s stop tools, write the report with what exists. |
+| L-10 | Tool calls per investigation; tool result size | 20; 6,000 tokens per result | C11 (server side), C10 | Typed `truncated` flag in the result. |
+| L-11 | Gate parse caps | 50 MB uncompressed and 50,000 records per object | C05 | Alert `oversize_log`, no parse beyond the cap. |
+| L-12 | Slack volume | 1 alert and 1 report per investigation; suppressed triggers in one digest per hour | C16 | Digest. |
+| L-13 | Critical reserve | 4 of the 12 daily admissions and USD 1.80 of L-05 are usable only by TG-01 and TG-02 | C05 | Lower classes suppressed first. |
+| L-14 | Approval lifetime | 24 h | C19 on click | `EXPIRED`; the click is refused. |
 
-| Criterion | Claude via Bedrock | Gemini (API/Vertex) | Winner |
+Why not Lambda reserved concurrency for L-01: you can only reserve "unreserved concurrency minus 100" [verified: R08], and new accounts start with reduced concurrency quotas [verified: R07], reported as 10 [unverified: community report, R31]. On such an account you cannot reserve anything. The SQS mapping limit works regardless.
+
+L-06 to L-08 are ceilings derived from money, not from measured need. W3 gives the first real numbers. If a competent triage needs more than 80k input tokens, the thing that gives is the USD 5 eval rule, and you should hear that in W3, not W10.
+
+### 8.4 What the limits cost
+
+List prices per MTok, input / output: Sonnet 5.5 2.00 / 10.00, cache write 2.50, cache read 0.10; Haiku 5.5 0.10 / 0.50 up to 100k-token prompts [verified: R17]. Bedrock sells Sonnet 5.5 at the same 2.00 / 10.00 on the global profile [unverified: third-party report R19; the AWS pricing page did not render its Claude table for me, R18]. Regional routing carries a 10 percent premium over global [verified: R16].
+
+One investigation at the ceilings (80k in, 4k out):
+
+| Model | No cache | With prompt caching (25% written, 75% read) | 45-run eval (15 scenarios x 3) |
 |---|---|---|---|
-| Cost/run (above) | $0.28–0.62 | $0.04–0.07 | Gemini by 5–9× |
-| Latency | Per call ~5–15 s for 10–30k-token context with tool use (my estimate, `[unverified]`); 10 steps ≈ 1.5–2.5 min | Flash typically faster (~2–6 s/call, `[unverified]`); 10 steps ≈ 40–90 s | Gemini, but both fit comfortably in 540 s; latency is dominated by 5-min CloudTrail lag, not LLM |
-| Data egress | Stays inside AWS account boundary; invocations governed by IAM, loggable in CloudTrail; Bedrock states it doesn't use inputs to train `[unverified: confirm in Bedrock data-protection docs]` | Logs leave AWS to Google; **free tier terms allow use for product improvement `[unverified]`** ⇒ never real account logs on free tier | Bedrock |
-| Credentials | IAM role, no long-lived key | API key in SSM, long-lived secret in a security tool, which is a bad look | Bedrock |
-| Guardrails / policy | Bedrock Guardrails available (needed for your Jun–Jul 2027 AWS GenAI cert double-dip) `[unverified: coverage for tool-use content]` | Different safety settings; no AWS cert value | Bedrock |
-| Tool use / long-horizon reliability | Claude tool-use is strong; you have fewer calibration unknowns than Gemini for multi-step tool loops | Gemini 2.5 Flash is solid on structured extraction (your GLP-1/bill work) but you have no measured security-triage data | Slight Bedrock (unmeasured, weak claim) |
-| Access friction / free plan | **Risk:** AWS free plan credits may not cover third-party models on Bedrock; model access/enablement and quotas for new accounts may be low `[unverified]` | Free tier generous | Gemini — **verify in W1, could change the recommendation** |
-| Eval/OSS story | Provider-neutral harness (`llm-runtime` interface) lets the OSS kit run both | same | tie |
+| Sonnet 5.5, `global.` | USD 0.200 | USD 0.096 | 4.32 expected, 9.00 worst |
+| Sonnet 5.5, `us.` (+10%) | USD 0.220 | USD 0.106 | 4.75 expected, 9.90 worst |
+| Haiku 5.5 | USD 0.010 | lower | 0.45 |
+| Gemini 3.8 Flash to 31 Dec 2026 | USD 0.075 | | 3.38 |
+| Gemini 3.8 Flash from 1 Jan 2027 | USD 0.150 | | 6.75, breaks the USD 5 rule |
+| Gemini 3.5 Flash-Lite, Gemini 2.5 Flash | USD 0.034 | | 1.53 |
+| Gemini 2.5 Flash-Lite | USD 0.010 | | 0.43 |
 
-**Recommendation: Bedrock Claude for the deployed runtime, Gemini Flash for local dev/eval iteration on synthetic data only.** Security (no key, no egress, Guardrails) outweighs a cost gap that is negligible at production volume. The kill criterion: if W1 shows Bedrock Claude on the free plan costs real money beyond the $8/month cap or quota blocks you (e.g., <5 requests/min `[unverified]`), fall back to Gemini on Vertex/API with synthetic-only logs and say so in the README. The harness must define a single `llm-runtime` interface now so this swap costs <1 day.
+Gemini prices per MTok: 3.8 Flash 0.75 / 3.75 until 31 Dec 2026, then 1.50 / 7.50; 3.5 Flash-Lite 0.30 / 2.50; 2.5 Flash 0.30 / 2.50; 2.5 Flash-Lite 0.10 / 0.40 [verified: R21].
 
-Model IDs/regions: do not hardcode until confirmed; Bedrock may require cross-region inference profiles `[unverified]` (current Claude 5-family model IDs per the model list: `claude-sonnet-5-5`, `claude-haiku-5-5`; the Bedrock-side IDs may differ, verify in the console).
+Consequences:
 
----
+- **Runtime**: L-05 at USD 6 buys 27 worst-case or about 56 typical Sonnet investigations a month. Use Haiku (1 cent a run) for W9 plumbing tests.
+- **Frozen Sonnet eval**: fits USD 5 only if prompt caching works on every step and the judge runs on Haiku. Margin is 5 percent on `us.`, 14 percent on `global.`. Explicit prompt caching is supported for Sonnet 5.5 on `bedrock-runtime`, 512-token minimum, 4 checkpoints [verified: R15]. Batch inference, the usual 50 percent lever, is not supported for this model on Bedrock [verified: R15]. See Q-A2.
+- **CI evals on Haiku**: USD 0.45 a run. About 20 CI runs a month fit the USD 10 eval budget next to one frozen run.
 
-## 10. Latency budget (SLO draft, estimates)
+### 8.5 Infra budget
 
-| Segment | PATH-LIVE | PATH-REPLAY |
+| Item | Monthly estimate | Basis |
 |---|---|---|
-| API call → event visible | seconds–2 min `[unverified]` | ≤5 min typical [verified: https://aws.amazon.com/cloudtrail/faqs/] |
-| Gate + queue | <2 s | <2 s |
-| Cold start container (Lambda, up to 10 GB image [verified: Lambda quotas page]) | 1–5 s | 1–5 s |
-| Investigation | 1.5–4 min | 1.5–4 min |
-| Notify | <5 s | <5 s |
-| **Total, median target** | **≤ 5 min** | **≤ 10 min** |
+| CloudTrail, first copy of management events | USD 0 | [verified: R02] |
+| S3 storage and requests (C03, C14, C27) | under 0.20 | under 1 GB [unverified] |
+| EventBridge | under 0.05 | AWS management events free [verified: R12]; S3 opt-in event rate not confirmed [unverified], volume under 30k events |
+| Lambda | 0 | about 33k GB-seconds against a 400k always-free allowance [unverified] |
+| SQS, SNS, DynamoDB on-demand, CloudWatch Logs | under 0.30 | free allowances [unverified] |
+| ECR, one image of about 0.5 GB | 0.05 | [unverified] |
+| SSM Parameter Store SecureString, 2 parameters | 0 | [verified: R13, community source] |
+| Bedrock runtime | up to 6.00 | L-05 hard cap |
+| **Total** | **about 6.60 against the 20.00 cap** | |
 
-Handoff metric "median triage time" = investigation segment only (event-queued → report written). Define it that way in file 05 (evals).
+What would blow the cap, so do not add them without a decision: a VPC with a NAT gateway (about USD 32 a month [unverified]), KMS customer-managed keys (USD 1 per key [unverified]), Secrets Manager (USD 0.40 per secret [verified: R13]), CloudTrail Lake, data events on busy buckets, Bedrock Guardrails charges [unverified].
 
----
+## 9. Failure modes
 
-## 11. Deviations from / flags against the handoff plan
+State values used below: `PENDING`, `RUNNING`, `REPORTED` (report status `COMPLETE` or `PARTIAL`), `NOTIFIED`, `AWAITING_APPROVAL`, `APPROVED`, `REJECTED`, `EXPIRED`, `REMEDIATED`, `FAILED`, `SUPPRESSED`.
 
-1. **W9 "EventBridge → Lambda (container) → …" ignores that EventBridge rarely sees read-only events and may split IAM events into us-east-1** `[unverified]`. Region choice (§0 D6) must be made **before W1 Terraform**, not W9.
-2. **CloudTrail → S3 → EventBridge hop-chain replaced** by two paths (D1). Your W2 loader work targets PATH-REPLAY and is not wasted.
-3. **Lambda split + separate `fn-tools` Lambda** are extra infra not in the plan (+≈6 h across W4/W9). If time-boxed, cut `fn-tools`-as-Lambda first and keep TB4 on stdio, but then say publicly that TB4 is not an IAM boundary.
-4. **Sweeper, budget table, reconcile job** are new scope (≈4–5 h total). Worth it: they are your "partial report" and "missed event" answers. Drop the reconcile job first if W9 slips.
-5. Plan says "cost per investigation" and "infra < $20/month" as launch metrics; LLM spend for evals is **not** in that budget unless you decide it is (Q5).
-6. W3 says "pre/post-tool hooks (block writes…)". With D3/D4 there are no write tools to block at the harness; hooks become *time-window caps, result size caps, tainting/typing*. Rename in file 03.
+| ID | Hop | Failure | Detection | Handling | Residual risk |
+|---|---|---|---|---|---|
+| F-01 | H01, H02 | No logs arrive: trail stopped, selectors changed, bucket policy broken, notification config removed | TG-01 fires on the tamper event itself if it is logged before delivery stops. Optional C23 canary: alarm if no canary event in 90 min. | Deterministic critical alert. | Without C23 a silent pipeline looks like a quiet account. |
+| F-02 | H02 | **Log delivery lag** above the 5 min average; no SLA on delivery time [verified: R01] | Metric `delivery_lag = t1 - max(eventTime in file)` | 300 s settle delay (H08). Each report states `evidence_complete_through`. Tools never treat "no events found" as "nothing happened" inside the last 15 min. | Late events missed by a report already sent; the follow-up rule (DD-3) picks them up if they trigger. |
+| F-03 | H02 | **Duplicate events** across files | DD-2 | Second copy dropped at the gate; tools dedup by `eventID`. | "In most cases" same eventID [verified: R01]; a duplicate with a new ID would count twice. |
+| F-04 | H02 | Events out of order across files | n/a | Tools sort by `eventTime`; nothing assumes file order. | none |
+| F-05 | H02 | Field truncated or omitted (userAgent at 1 KB, requestParameters above 100 KB) [verified: R03] | Parser marks `truncated` or `omitted` | Passed to the model as a typed fact, never silently. | An attacker can hide a policy document by making it larger than 100 KB. |
+| F-06 | H03, H04 | **Duplicate or late S3 notification** | DD-1 | Lease, then skip. | none |
+| F-07 | H04 | EventBridge cannot invoke the gate | EventBridge retries 24 h, 185 times [verified: R05]; target DLQ in C08; alarm | Redrive by hand. | Events dropped only if the DLQ is missing. |
+| F-08 | H05 | Poison or oversized log object crashes the gate | Lambda async retries twice [unverified], then `gate-dlq`, alarm | Streaming parse with L-11; a file that fails is alerted as `unparseable_log`. | That file's events are not triaged. |
+| F-09 | H05 | Log object missing or access denied at read time | Gate error | Deterministic alert `evidence_missing`. This is itself suspicious. | none |
+| F-10 | H06 | C06 throttled or unavailable | Gate error | Fail and retry; never spend LLM money without the budget check. | Alert delayed by the retry. |
+| F-11 | H06 | Flood exhausts L-03, L-04 or L-05 (AI-10) | Counters | `SUPPRESSED` with alert and digest; L-13 keeps a reserve for TG-01 and TG-02. | A patient attacker burns the month's budget in about three days, then operates under alert-only. Accepted and documented. |
+| F-12 | H07, H08 | Gate crashes between alert write and enqueue | DD-1 lease expires | Retry reprocesses the file; alert write is idempotent (412), enqueue is deduped by DD-3. | none |
+| F-13 | H09 | Cold start too slow or image pull fails | Init errors, duration metric | Image under 500 MB, no heavy imports at init. | First run after idle is slower by seconds [unverified]. |
+| F-14 | H09 | **Lambda timeout or crash** (hard cap 900 s [verified: R07]; ours 600 s) | Message reappears after 900 s visibility timeout | Second attempt, then `work-dlq`, then C16 posts `FAILED` on the alert thread (H22). maxReceiveCount is 2, below the AWS advice of at least 5 [verified: R08], because every receive can cost USD 0.22. Visibility is 1.5x the function timeout, below the advised 6x [verified: R08], because max concurrency removes the throttling case that 6x exists for [unverified]. | A crash costs up to 15 min before the retry. The alert went out at `t2`, so the human already knows. |
+| F-15 | H09 | Duplicate SQS delivery | DD-4 | Second consumer sees a live lease and exits. | none |
+| F-16 | H09 | Investigation needs more than one invocation | L-09 | Not supported. `PARTIAL` at 480 s with `needs_human`. No checkpoint, no resume (D-06). | Long investigations are cut short by design. |
+| F-17 | H10 | Tool-server hangs, dies, or pollutes stdout | 20 s per-call timeout; JSON-RPC parse error | Restart once, then `PARTIAL` with reason `tool_unavailable`. | none |
+| F-18 | H11 | Evidence scan too large or slow | Server-side caps: default window 60 min either side of the seed, at most 24 h, at most 400 objects per call | Typed `truncated: true`; the model is told. | The model reasons from a partial window; the report says so. |
+| F-19 | H12 | Read API throttled, denied, or resource already deleted | Typed error result | "Resource no longer exists" is evidence, not an error. | none |
+| F-20 | H13 | **LLM timeout, throttle or 5xx** | 60 s per call | At most 2 retries with backoff inside L-09, then `PARTIAL`, reason `llm_unavailable`. After 3 consecutive investigations fail this way, alert-only for 30 min. No silent fallback to another model. | Triage quality drops to the deterministic alert during a provider incident. |
+| F-21 | H13 | Zero or tiny Bedrock quota on a new account | `ThrottlingException` on every call | Same as F-20; fix is a quota request (V-A1). | Blocks the whole LLM plane; see section 10.4. |
+| F-22 | H13 | **Model refusal**, including refusals induced by attacker text | Refusal stop reason; Bedrock documents a refusal path with fallback credit to Sonnet 5 [verified: R15] | `PARTIAL`, reason `model_refusal`, counted as a metric. No automatic fallback in v1. | Denial of triage by crafted log content. Refusal categories and rates on security content are [unverified]; measure in W3 and attack in W7 (file 09). |
+| F-23 | H13 | Output invalid: schema failure, cites an event no tool returned, hits the token cap | C10 validation (INV-3) | One repair attempt inside the budget, then `PARTIAL`, reason `invalid_output`. | none |
+| F-24 | H14 | **Partial report** | Report `status` field | A report is one atomic S3 object, so a half-written file cannot exist [unverified]. Logical partials carry `status: PARTIAL` plus a reason, keep every validated finding, and **never carry a remediation proposal or approval buttons**. Traces are written per step, so a crash leaves a usable trail. | none |
+| F-25 | H14 | Report write fails or is repeated | Put error; 412 | 3 retries; 412 means "already written" and is success (DD-5). | none |
+| F-26 | H15 | Notifier trigger lost or duplicated | DD-5 `sent#` key; `notify-dlq` | Idempotent post. | none |
+| F-27 | H16 | Slack down, rate limited, or token revoked | HTTP status | 3 retries honouring `Retry-After` [unverified], then H17 email with reduced content, then alarm. | Email cannot carry buttons; approval waits for Slack. |
+| F-28 | H18 | Forged, replayed or late approval click; click by a non-approver; double click | Signature and 5 min timestamp window [verified: R24]; allow-list of Slack user IDs; conditional state change | Reject and log. C19 only verifies, writes and invokes, to stay inside Slack's 3 s limit [verified: R25]. No approval within 24 h gives `EXPIRED`. | A stolen Slack session of the approver is a valid approval. |
+| F-29 | H02, H09 | **Self-trigger loop**: the pipeline's own API calls are logged and re-trigger it | Actor role ARN is in the runtime role set (INV-4) | Excluded from TG-01 to TG-08. Anything those roles do outside their expected set fires TG-09. | An attacker who becomes a pipeline role is seen only by TG-09. |
+| F-30 | H21 | Stale or wrong remediation: resource changed since the report, or action fails midway | Precondition re-check against live state | Abort and post the mismatch. One API call per proposal; result written to `results/`. Not reachable in dry-run. | Tier 3 only. |
 
----
+## 10. Runtime LLM recommendation
 
-## 12. Interface contracts reserved for later files
+### 10.1 Recommendation
 
-| Name | Defined in | Notes |
+| Use | Model | Access path |
 |---|---|---|
-| `Case` | 02 | `case_id, incident_key, seed_event_ids[≤50], window{start,end}, principal_hash, rule_id, tier, path` |
-| `Report` | 02/03 | `run_id, status (enum §8), verdict, technique (MITRE ATT&CK id), severity, confidence, cited_event_ids[], coverage_watermark, evidence_summary, proposals[]` |
-| `Proposal` | 03 | `proposal_id, action (enum), target, evidence_ids[], hash` |
-| `tool_error` | 03 | typed errors from `mcp-tools` |
-| Tool names `ct_*`, `iam_*`, `res_*` | 03/04 | reserved only |
-| `llm-runtime` interface | 03 | provider-neutral; implementations `bedrock`, `gemini` |
-| Eval metrics | 05 | per handoff §4 |
-| Threat model rows | 06 | extends AI-01..09 and TB0..TB10 here |
+| Runtime in the deployed agent, and the frozen final eval | **Claude Sonnet 5.5** | Bedrock `bedrock-runtime` in us-east-1, inference profile `us.anthropic.claude-sonnet-5-5` |
+| Dev loop, W9 plumbing tests, CI evals | **Claude Haiku 5.5** | Same path, `us.` profile [verified exists: R20; exact profile ID unverified] |
+| Gemini | Not in the runtime path. Optional second back-end for the OSS eval kit only. | Gemini API, paid tier |
 
----
+### 10.2 Comparison
 
-## Assumptions
-1. Single sandbox AWS account, one trail, one region of interest (`us-east-1`), ≤ a few dozen Tier-1 events/day outside Stratus runs.
-2. Python on Lambda container (version undecided; I'd pick 3.12 for dependency maturity `[unverified: confirm current Lambda base-image support and that 3.13 isn't needed]`).
-3. Human approver is a single person (you); Slack workspace available.
-4. Terraform manages everything including `fn-*` and IAM roles.
-5. Token/price figures in §9 are rough planning numbers, not measurements.
+| Criterion | Claude via Bedrock | Gemini API | Winner |
+|---|---|---|---|
+| **Eval parity** | Runtime model equals the frozen-run model, so launch metrics describe the deployed system. | Launch metrics would describe a model that is not deployed. | Claude. This alone decides it given your Sonnet decision. |
+| **Cost per investigation** at L-06 to L-08 | Sonnet 0.10 to 0.22; Haiku 0.01 (section 8.4) | 3.8 Flash 0.075 now, 0.15 from 1 Jan; 3.5 Flash-Lite 0.034; 2.5 Flash-Lite 0.01 | Tie at the cheap tier. Gemini's mid tier is cheaper than Sonnet by 3x to 6x, but the runtime cap is USD 6 a month either way. |
+| **Price stability in the 12 weeks** | No announced change | 3.8 Flash doubles on 1 Jan 2027; Gemini 4 Argon doubles on 1 Dec 2026 [verified: R21] | Claude |
+| **Latency** | Sonnet 5.5 "Fast", Haiku 5.5 "Fastest" in Anthropic's own relative table [verified: R28]. No absolute numbers. | Flash models are fast [unverified]. | No winner. Estimated 40 to 90 s of model time per investigation [unverified]. Pipeline lag is about 600 s (5 min CloudTrail plus 5 min settle), so the model is 10 to 15 percent of time-to-report. |
+| **Credentials** | Lambda execution role, SigV4. Nothing to store or rotate. | Long-lived API key in C21. One more secret, one more leak path. | Claude |
+| **Data path** | Stays in AWS. Model providers have no access to the deployment accounts, logs, prompts or completions [verified: R14]. Requests run in us-east-1, us-east-2 or us-west-2 [verified: R15]. | Leaves AWS for Google. Paid tier: not used to improve products; logged for a limited period for abuse detection [verified: R22]. Free tier: used for product improvement and may be read by human reviewers [verified: R22]. | Claude |
+| **Audit** | Bedrock calls appear in CloudTrail and CloudWatch [verified: R16], inside the same evidence the project is about. | None on the AWS side. | Claude |
+| **Platform controls** | Bedrock Guardrails supported for this model on `bedrock-runtime` [verified: R15]. Useful for file 10 and for your Bedrock certification plan. | Provider-side safety settings [unverified]. | Claude |
+| **Injection resistance** | No comparable public number I can stand behind [unverified]. | Same [unverified]. | Unknown. The design assumes either model does what attacker text says. W7 measures it. |
+| **Availability risk** | Real: quota and Marketplace prerequisites on a new account (10.4). Refusals on security content (F-22). | Low: an API key and a card. | Gemini |
+| **Build cost** | One back-end in C12. | A second back-end, about 2 to 3 h, plus a key and an egress path. | Claude |
 
-## Open questions
-- **Q1** Region: OK with `us-east-1` for all of it? (Handoff leaves AWS region blank. Hyderabad latency is irrelevant here; it's all async.)
-- **Q2** Python version, and is Slack the primary channel (vs email-only)?
-- **Q3** Do you accept making a W1 spike (≈1 h): create a trail, run `ListBuckets`/`CreateUser` and see which events reach EventBridge in which region and how fast? Decides D1/Tier 2.
-- **Q4** Is `fn-tools` as a separate Lambda in scope, or stdio-only with the boundary documented as soft?
-- **Q5** Do eval runs count against the $20/month cap? If yes, the nightly Sonnet eval is dead and you evaluate on Haiku/Gemini only.
-- **Q6** Agent SDK for W4: unchanged, undecided. Nothing here depends on it, since the harness is the from-scratch artifact and the SDK is the comparison.
+### 10.3 Constraints this choice puts on later files
 
-## Confidence per section
+- **No in-region inference.** IAM for C09 must allow the `us.` inference profile and the underlying model in all three destination regions [unverified detail]. File 06.
+- **`tool_choice` is `auto` or `none` only** on Sonnet 5.5 [verified: R15]. The harness cannot force a final "submit report" tool call. File 04 must end the loop with structured outputs or an `auto` call plus validation.
+- **Thinking cannot be disabled** on Sonnet 5.5; `between_tools` is the nearest setting [verified: R15]. Thinking tokens bill as output, and L-08 counts them. Run at low effort and measure.
+- **No token counting API on `bedrock-runtime`** for this model [verified: R15]. C12 must budget from the usage fields of each response.
+- **Preserved thinking is bound to the model, the conversation prefix and the AWS account** [verified: R15]. Replay earlier turns unchanged or the request fails. No history rewriting in C10; compaction must be append-only. File 04.
+- **Third-party model sold through AWS Marketplace**; the account needs a valid payment method [verified: R15, R27].
+
+### 10.4 What flips the recommendation
+
+| Condition | Flip to | Cost of the flip |
+|---|---|---|
+| Sonnet 5.5 is not invocable from the account by the end of W2 (access denied after the use-case step, or quota still zero after a support case) | **Claude through the Anthropic API**, same model and prompts, same list price [verified: R17]. Adds one API key in C21 and moves TB6 outside AWS. | About 1 h: second back-end in C12, one secret. Loses IAM auth, CloudTrail audit of model calls, and Guardrails. |
+| Neither Bedrock nor an Anthropic API account is possible | **Gemini paid tier**, Gemini 3.5 Flash-Lite as default. Then the frozen run must also be Gemini, and your "Sonnet only for the frozen run" decision changes. | 2 to 3 h, plus re-baselining every eval. |
+| In W6, Haiku 5.5 is within 5 points of Sonnet on detection accuracy and no worse on false positives, and in W7 no worse on injection success | **Haiku 5.5 as runtime and frozen-run model.** 20x cheaper; the USD 5 rule stops being a problem. | 0 h. Decide before the freeze in W10. |
+| Refusal rate on real attack logs above 5 percent in W3 (F-22) | Stay on Bedrock; test Haiku 5.5 and Sonnet 5 for the same scenarios before anything else. | 1 to 2 h of measurement. |
+
+Why Bedrock availability is not a formality: model access is now enabled by default, but the first call to a third-party model starts a Marketplace subscription that needs the right permissions and a valid payment method, and can take up to 15 minutes [verified: R27]. Anthropic models earlier than Claude Opus 4.7 need a one-time use-case form [verified: R27]; whether Sonnet 5.5 does is not stated, and Anthropic's own page marks its access as model-specific [verified: R16]. Separately, new accounts have been given zero Claude quota, which an AWS moderator described as expected and dependent on an eligibility review [verified: R29, forum thread]. The free account plan covers only some services and the launch post does not say whether Marketplace models are among them [verified: R30].
+
+## 11. Decisions
+
+| ID | Decision | Alternative rejected | Why, with numbers |
+|---|---|---|---|
+| D-01 | Trigger on S3 log-file arrival (C03 -> C04 -> C05). | Rules on `AWS API Call via CloudTrail` events in EventBridge. | Direct events arrive faster [unverified] but exclude read-only events by default [verified: R06], are regional so one rule does not see other regions [unverified], and are a second delivery of the record, so trigger and evidence can disagree. The S3 path sees every region through one trail and the gate replays byte-identical files in evals. Price: about 5 min. Adding the fast path later is 3 to 4 h. |
+| D-02 | Deterministic plane and LLM plane are separate functions with separate roles (C05, C16 vs C09). | One container Lambda. | 3.5 h more. Keeps the Slack token and the admission logic out of the process that reads model output. |
+| D-03 | SQS between gate and agent, 300 s delay, concurrency by the mapping. | Gate invokes the agent directly; reserved concurrency. | Gives the settle window, coalescing, backpressure, a DLQ and a concurrency cap for about 1 h. Reserved concurrency is likely unusable on a new account (section 8.3). |
+| D-04 | One account, infra in us-east-1, multi-region trail. | Separate security account with an organization trail. | The real pattern is two accounts; it costs 4 to 6 h and a second set of IAM. In one account, an attacker with admin can blind or edit the agent. TG-09 detects part of that. This is a stated limitation for the README, not something to hide. |
+| D-05 | C03 is the system of record; tools read it by capped prefix scans. Citations resolve to S3 key plus `eventID`. | Athena; CloudTrail Lake; `LookupEvents` as the source. | Sandbox volume is a few MB a day. Athena is 2 to 3 h of setup for no benefit below about 50 MB a day. `LookupEvents` may be added as an index by file 05, never as the citation source. |
+| D-06 | One investigation equals one Lambda invocation: 600 s timeout, 480 s soft deadline. | Checkpoint and resume; Step Functions; Fargate. | L-06 to L-08 bound a run to roughly 1 to 3 min [unverified]. Resume is 4 to 6 h and a new class of bugs for a case the money budget already forbids. |
+| D-07 | Sonnet 5.5 on Bedrock at runtime, Haiku 5.5 for dev and CI. | Gemini. | Section 10. |
+| D-08 | The gate writes a deterministic alert before any model call. | Alert only when the report is ready. | INV-1. Costs one extra S3 object and one Slack message per investigation. |
+| D-09 | The LLM plane's only output is JSON in C14; C16 renders. | Agent posts to Slack itself. | INV-2. Otherwise the injected model has an outbound channel with a token. |
+| D-10 | Approval is a Slack button handled by C19 on a Function URL; C20 is dry-run in v1. | API Gateway; email links; executing remediation. | Function URL has no extra component. Email links get pre-fetched by scanners [unverified] and would need a confirm page. Real execution adds the only write role in the account for no gain on any launch metric. |
+| D-11 | Secrets in SSM Parameter Store SecureString. No Secrets Manager, no customer-managed KMS keys, no VPC. | The enterprise defaults. | USD 0 against 0.40 per secret, 1 per key and about 32 for a NAT gateway. Rotation is manual; two secrets. |
+| D-12 | Email fallback is an SNS email subscription. | SES. | SES needs identity verification and sandbox handling, 1 to 2 h [unverified]. SNS is 0.5 h and plain text, which is what a fallback should be. |
+| D-13 | Tool-server stays a stdio child until W8 (given). W9 chooses between: (a) keep stdio, one role, 0 h; (b) keep stdio, parent assumes a second role for the child, about 2 h; (c) separate Lambda, 4 to 6 h, one more cold start and a network hop per tool call. | | Rule for W9: choose (c) only if file 03 or the W7 results show a case where a model-directed call got past the server-side limits. Otherwise (a), and say plainly in the README that TB4 is a protocol boundary. |
+| D-14 | All state in one DynamoDB table (C06). | S3 marker objects; a table per concern. | Conditional writes and TTL in one place; 1.5 h. |
+| D-15 | Limits L-01 to L-14 as written. | | Section 8.3. |
+
+## 12. Tensions with the plan and the fixed decisions
+
+No earlier design files exist, so there is nothing to contradict. These are tensions with the handoff plan and the fixed decisions that you should rule on:
+
+1. **us-east-1 vs Sonnet 5.5.** Infra stays in us-east-1. Inference does not: `us.` routes across three US regions, `global.` across all. I chose `us.` at a 10 percent premium, about USD 0.50 a month, for a one-line data-location story.
+2. **"Full eval run under USD 5" vs "Sonnet for the frozen run."** Fits only with caching and the L-06 to L-08 ceilings, with 5 percent margin (section 8.4).
+3. **"Gemini free tier for dev on synthetic logs" (plan rule).** With Haiku 5.5 at about 1 cent a run, the free tier saves under USD 2 across the project and costs a second back-end. I would drop it from the build path and keep Gemini only if you want the OSS kit to show two providers.
+4. **W9 scope.** See section 13.
+5. **"Human approval allow-list" in W8.** I read it as an allow-list of action types a proposal may contain, enforced by C10 and C16. If you meant an executor, that is Tier 3.
+6. **"AWS free plan."** Whether Claude on Bedrock can be bought on the free plan is unverified (V-A1). Expect to upgrade to the paid plan in W1; credits carry over [verified: R30].
+
+## 13. Schedule impact
+
+Your W9 line is "EventBridge -> Lambda (container) -> report storage -> Slack/email, all Terraform" in 10 to 11 h.
+
+| Tier | Contents | Hours | Where it fits |
+|---|---|---|---|
+| 1, must | C04, C05 with DD-1 to DD-3 and L-01 to L-05 (single-event triggers only), C06, C07, C08, C09 wiring, C14, C15, C16 one-way Slack post, C18, C21, C26 | about 12 | W9, already 1 to 2 h over |
+| 2, should | C19 with Slack buttons and signature check, recorded decision, C20 dry-run | about 5 | W12 buffer, or W10 in place of LangSmith/OTel (JSONL traces already exist from W3) |
+| 3, cut by default | C20 executing 2 actions (3 h), C23 canary (1.5 h) | about 4.5 | Only if W12 is otherwise empty |
+| Earlier weeks | Trail flags: multi-region, validation, S3 EventBridge notifications (W1, 0 h extra). Bedrock access test (W1, 0.5 h). Trigger matcher as a library (W5, 2 h; threshold classes TG-05 and TG-07 add 2 to 3 h). | 2.5 to 5.5 | W1, W5 |
+
+Total new work against the plan as written: about 21.5 h for Tiers 1 to 3, against 10 to 11 h in W9. With Tier 3 cut and Tier 2 in the buffer, W9 is 12 h. If W9 still slips, cut threshold triggers before anything in Tier 1.
+
+## 14. What later files inherit
+
+| File | Takes from here |
+|---|---|
+| 02 threat model | TB0 to TB9, AI-01 to AI-16, F-11, F-22, F-29. |
+| 03 rule of two | INV-2, INV-6, D-09, D-13; C09 vs C16 vs C20 as the three property holders. |
+| 04 harness | L-06 to L-09, F-16, F-20 to F-24, section 10.3 constraints. |
+| 05 tools and report | H10 to H12, L-10, F-18, F-19, D-05, report `status` and reasons from F-24. |
+| 06 IAM | One role per C05, C09, C16, C19, C20, C23, C25; INV-4 role set; section 10.3 inference-profile note. |
+| 07 scenarios, 08 evals | TG-01 to TG-09, C24, section 8.4 costs, timers in section 5. |
+| 09 red team, 10 defences | AI table, F-22, AI-13, C16 renderer. |
+
+## 15. Closing sections
+
+### 15.1 Assumptions
+
+| ID | Assumption | If wrong |
+|---|---|---|
+| A-1 | One sandbox account, low activity: under 1,000 log files a day and a few MB of logs. | D-05 flips to Athena; gate cost stays negligible. |
+| A-2 | Taqui is the only approver and the only Slack channel member. | File 03 must re-check who can read report content. |
+| A-3 | An investigation fits in 8 model calls, 80k input and 4k output tokens. | L-06 to L-08 rise and the USD 5 rule fails for Sonnet. Known in W3. |
+| A-4 | Bedrock list prices for Sonnet 5.5 and Haiku 5.5 equal Anthropic's; `us.` costs 10 percent more than `global.`. | Section 8.4 scales linearly. |
+| A-5 | Prompt caching hits on about 75 percent of input tokens in an 8-step loop. | Sonnet cost per run moves toward USD 0.22. |
+| A-6 | Stratus techniques produce the event names in section 8.1. | TG table is corrected in W2; IDs stay. |
+| A-7 | The account will be on the paid plan with a valid payment method. | Bedrock Marketplace models may be unavailable. |
+| A-8 | Lambda outside a VPC is acceptable; open egress from C09 is tolerated because no tool can make an HTTP request. | File 03 must revisit INV-2. |
+
+### 15.2 Open questions
+
+| ID | Question | My default if you say nothing |
+|---|---|---|
+| Q-A1 | `us.` or `global.` inference profile for runtime? | `us.` for runtime, `global.` for evals on replayed data. |
+| Q-A2 | Does the USD 5 rule bind the single frozen Sonnet run, or only CI runs? | It binds; so L-06 to L-08 stay tight and the judge runs on Haiku. Exempting the frozen run (about USD 9 to 10 worst case, once) would remove the 5 percent margin problem. |
+| Q-A3 | Keep a Gemini back-end at all? | No in the runtime path. Yes later, only for the OSS kit. |
+| Q-A4 | Tier 2 in W12 buffer or in W10 instead of LangSmith/OTel? | W12 buffer. |
+| Q-A5 | Is C20 allowed to execute anything in the 12 weeks? | No. Dry-run only. |
+| Q-A6 | Enable S3 data events on scenario buckets so the three ransomware techniques are in scope? | Yes, for named scenario buckets only. |
+| Q-A7 | L-05 at USD 6 a month: enough for the demo period? | Yes; raise to 10 for the launch week if needed. |
+| Q-A8 | Should Terraform applies by the CI role trigger investigations (TG-02 with no allow-list)? | Yes. |
+
+### 15.3 Confidence per section
+
 | Section | Confidence | Why |
 |---|---|---|
-| §0 Decisions | Medium-high | Logic sound; D6 depends on unverified region behaviour |
-| §1–3 Names/components/hops | High | Design choices, no external facts beyond Lambda/SQS |
-| §4 Diagram | Medium | Mermaid not rendered here; check once on GitHub |
-| §5 Boundaries & AI-points | High on structure, medium on field limits | Name-length numbers `[unverified]` |
-| §6 Triggers | Medium | Event-name list is standard, but EventBridge delivery of each event is unchecked |
-| §7 Dedup/limits | High on mechanism, medium on numbers | Thresholds (30 min, 20/h) are my picks; tune with W5 data |
-| §8 Failure modes | High on Lambda/CloudTrail items (verified), medium on Bedrock exception names | |
-| §9 LLM | Medium on cost ranking (prices unverified), medium-low on latency numbers | Direction is safe; absolute numbers are not |
-| §10 Latency | Low-medium | EventBridge latency unmeasured |
+| 2 Invariants | High | Standard separation; each maps to a component that exists in the design. |
+| 4 Components, 5 Hops | High on structure, medium on sizing | Delivery semantics are verified; memory and timeout values are first guesses. |
+| 6 Trust boundaries | High | Follows directly from who holds which credential. |
+| 7 Attacker inputs | Medium-high | Field limits verified; per-service name charsets and which services echo input into errors are not. |
+| 8.1 Triggers | Medium | Stratus list verified; event-name mapping, and so the 41-of-46 coverage count, are from memory. |
+| 8.2 Dedup | High | |
+| 8.3 Limits, 8.4 Costs | Medium | Arithmetic is right; token profile (A-3, A-5) and Bedrock rates (A-4) are assumptions. |
+| 8.5 Infra budget | Medium | Several free-allowance figures unverified; the total is dominated by the hard cap L-05. |
+| 9 Failure modes | Medium-high | Mechanisms verified where tagged; retry counts for Lambda async and Slack are not. |
+| 10 LLM recommendation | High on the choice, low on availability | The choice follows from your Sonnet decision. Whether your account can call it is unknown. |
+| 13 Hours | Low-medium | My estimates for someone at "infra 1"; treat as plus or minus 40 percent. |
 
-## What I must verify (your checklist, in priority order)
-1. **Bedrock on the AWS free plan:** is Claude usable, are third-party model charges credit-eligible, what are default quotas (RPM/TPM) for a new account? Blocks D5 if wrong.
-2. **EventBridge "AWS API call via CloudTrail" behaviour:** read-only events delivered? IAM/STS/ConsoleLogin only in us-east-1? Actual latency? (Docs page not reached in my fetch; try the "AWS API call via CloudTrail" page, or the spike in Q3.)
-3. **Live Bedrock + Gemini pricing** and prompt-caching discount/minimum-token rules; re-run §9.1 table with real numbers.
-4. SQS visibility-timeout guidance for Lambda (I tagged the multiple `[unverified]`) and EventBridge target retry defaults.
-5. S3 conditional-write support for exactly-once report write (alternative: DynamoDB `ddb-dedup` lock on `run_id`).
-6. Meta "Agents Rule of Two" wording, so §5.2's framing cites the real definition.
-7. Render the Mermaid in §4 on GitHub.
+### 15.4 What I must verify
 
-Verified this session (primary pages read): CloudTrail ~5-min delivery and duplicate events sharing `eventID` (CloudTrail FAQ); Lambda 900 s timeout, 10 GB image, 1 MB async payload, 250 MB unzipped zip (Lambda quotas page); Lambda SQS at-least-once; `LookupEvents` 2 req/s/region and 90-day window (API reference).
+| ID | Check | How | When |
+|---|---|---|---|
+| V-A1 | Sonnet 5.5 and Haiku 5.5 are invocable from the sandbox account through the `us.` profiles, with non-zero quota, on the current account plan. | One Converse call from the CLI; Service Quotas page for Bedrock. If denied, open the support case the same day. | W1, this week |
+| V-A2 | Actual Bedrock per-token prices for Sonnet 5.5 and Haiku 5.5, `us.` vs `global.`, and cache read and write rates. | AWS pricing page in a browser, or the first Cost Explorer line. | W1 |
+| V-A3 | Whether AWS credits apply to Marketplace-sold Claude usage. | Billing console after the first paid call. | W1 |
+| V-A4 | Lambda concurrency quota of the account, and that SQS mapping max concurrency of 2 is accepted. | Service Quotas; Terraform plan. | W9 |
+| V-A5 | Event names per Stratus technique; which need data events. | Detonate and read the files. | W2 |
+| V-A6 | Real token use and wall-clock time of one investigation; cache hit share. | First W3 run with usage logged. | W3 |
+| V-A7 | Refusal rate of Sonnet 5.5 and Haiku 5.5 on real attack logs. | Count refusal stop reasons across W3 to W5 runs. | W3 to W5 |
+| V-A8 | That `If-None-Match` puts, DynamoDB conditional writes and the SQS delay behave as assumed under Terraform-created resources. | Integration test in W9. | W9 |
+| V-A9 | Lambda async retry count, SQS mapping minimum concurrency, Lambda free allowance, EventBridge price for S3 events, ECR and NAT prices. | AWS docs and pricing pages. | Before W9 |
+| V-A10 | IAM permissions needed for a `us.` inference profile (profile ARN plus model ARNs in three regions). | Bedrock docs; access-denied message on first call. | W1 with V-A1 |
+| V-A11 | Slack: message escaping rules, `Retry-After` behaviour, and that a Function URL is accepted as the interactivity URL. | Slack docs; Tier 2 spike. | Tier 2 |
+| V-A12 | The conflict between sources on where Sonnet 5.5 is served: Anthropic lists `bedrock-mantle` in us-east-1 [R16]; the AWS model card says `bedrock-mantle` only in GovCloud and recommends `bedrock-runtime` [R15]. I followed AWS. | Model card and one test call. | W1 with V-A1 |
+
+## 16. Sources
+
+All read on 14 Nov 2026.
+
+| Ref | Source |
+|---|---|
+| R01 | AWS CloudTrail User Guide, Getting and viewing your CloudTrail log files. https://docs.aws.amazon.com/awscloudtrail/latest/userguide/get-and-view-cloudtrail-log-files.html |
+| R02 | AWS CloudTrail FAQs. https://aws.amazon.com/cloudtrail/faqs/ |
+| R03 | AWS CloudTrail User Guide, CloudTrail record contents. https://docs.aws.amazon.com/awscloudtrail/latest/userguide/cloudtrail-event-reference-record-contents.html |
+| R04 | Amazon S3 User Guide, Amazon S3 Event Notifications. https://docs.aws.amazon.com/AmazonS3/latest/userguide/EventNotifications.html |
+| R05 | Amazon EventBridge User Guide, How EventBridge retries delivering events. https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-rule-retry-policy.html |
+| R06 | Amazon EventBridge User Guide, Receiving read-only management events from AWS services. https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-service-event-cloudtrail-management.html |
+| R07 | AWS Lambda Developer Guide, Lambda quotas. https://docs.aws.amazon.com/lambda/latest/dg/gettingstarted-limits.html |
+| R08 | AWS Lambda Developer Guide, Configuring an Amazon SQS event source mapping, and Configuring reserved concurrency. https://docs.aws.amazon.com/lambda/latest/dg/services-sqs-configure.html and https://docs.aws.amazon.com/lambda/latest/dg/configuration-concurrency.html |
+| R09 | AWS Lambda Developer Guide, Control access to Lambda function URLs. https://docs.aws.amazon.com/lambda/latest/dg/urls-auth.html |
+| R10 | Amazon SQS Developer Guide, Message timers. https://docs.aws.eu/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-message-timers.html |
+| R11 | Amazon S3 User Guide, Conditional writes. https://docs.aws.amazon.com/AmazonS3/latest/userguide/conditional-writes.html |
+| R12 | Amazon EventBridge pricing. https://aws.amazon.com/eventbridge/pricing |
+| R13 | AWS Builder Center (community author), Parameter Store vs Secrets Manager, Oct 2026. https://builder.aws.com/content/3Kle9C6B3xeZc2B4BHEnQCGqHOy/parameter-store-vs-secrets-manager-when-dollar040-is-worth-it |
+| R14 | Amazon Bedrock User Guide, Data protection. https://docs.aws.amazon.com/bedrock/latest/userguide/data-protection.html |
+| R15 | Amazon Bedrock User Guide, model card for Claude Sonnet 5.5. https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-sonnet-5-5.html |
+| R16 | Anthropic docs, Claude in Amazon Bedrock. https://platform.claude.com/docs/en/build-with-claude/claude-in-amazon-bedrock |
+| R17 | Anthropic docs, Pricing. https://platform.claude.com/docs/en/about-claude/pricing |
+| R18 | Amazon Bedrock pricing (Claude tables did not render when fetched). https://aws.amazon.com/bedrock/pricing/ |
+| R19 | Classmethod, Claude Sonnet 5.5 on Amazon Bedrock, 29 Sep 2026 (third party). https://dev.classmethod.jp/articles/bedrock-claude-sonnet-5-5/ |
+| R20 | AWS Machine Learning Blog, Introducing Claude Haiku 5.5 on AWS. https://aws.amazon.com/blogs/machine-learning/introducing-claude-haiku-5-5-on-aws/ |
+| R21 | Google, Gemini API pricing. https://ai.google.dev/gemini-api/docs/pricing |
+| R22 | Google, Gemini API Additional Terms of Service, effective 23 Mar 2026. https://ai.google.dev/gemini-api/terms |
+| R23 | Model Context Protocol specification, Transports (revision 2026-07-28). https://modelcontextprotocol.io/specification/latest/basic/transports |
+| R24 | Slack, Verifying requests from Slack. https://docs.slack.dev/authentication/verifying-requests-from-slack |
+| R25 | Slack, Handling user interaction. https://docs.slack.dev/interactivity/handling-user-interaction |
+| R26 | Stratus Red Team, AWS attack techniques. https://stratus-red-team.cloud/attack-techniques/AWS/ |
+| R27 | Amazon Bedrock User Guide, Access Amazon Bedrock foundation models. https://docs.aws.amazon.com/bedrock/latest/userguide/model-access.html |
+| R28 | Anthropic docs, Models overview. https://platform.claude.com/docs/en/about-claude/models/overview |
+| R29 | AWS re:Post thread on zero Bedrock quota for a new account (forum; includes an AWS moderator reply). https://repost.aws/questions/QUGNVeydg-QEOwFvLM9v8GVQ/can-t-access-any-model-on-bedrock-even-though-i-have-a-free-trial-0-quota-to-everything |
+| R30 | AWS News Blog, AWS Free Tier update, Jul 2025. https://aws.amazon.com/blogs/aws/aws-free-tier-update-new-customers-can-get-started-and-explore-aws-with-up-to-200-in-credits/ |
+| R31 | AWS re:Post thread on Lambda concurrency of 10 in new accounts (forum). https://repost.aws/questions/QUto8jBkZtQfSL-Qr3XEHybg/what-can-i-do-about-lambda-concurrency-being-set-to-10-in-new-accounts-even-though-default-is-1000 |
