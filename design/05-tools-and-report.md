@@ -1,14 +1,5 @@
 # 05 - Tool contracts and report schema: CloudTrail triage agent
 
-| | |
-|---|---|
-| File | `/design/05-tools-and-report.md` in `MTS-29/security_agent` |
-| Status | v1 of the restarted design set, 14 Nov 2026. Fifth file. Built on `01-architecture.md`, `02-threat-model.md`, `03-rule-of-two.md` and `04-harness-spec.md` only. |
-| Purpose | Exact interfaces for C11's tools and for the triage report, so W3 and W4 build Pydantic models without making a design decision. |
-| Fixed inputs (Taqui) | us-east-1. Python 3.12. Slack primary. Tool server on stdio until W8, separate-Lambda decision in W9. Evals: own USD 10/month budget outside the USD 20/month infra cap; CI evals on Haiku or Gemini, Sonnet only for the frozen final run. |
-| Not used | Anything in `archive-v1/`. No ID or conclusion from the old set appears here. |
-| Done when | Every field has name, type, constraint. Field tables, not code. |
-
 ## 0. ID scheme
 
 Reused verbatim, never redefined: from 01 `C##`, `H##`, `TB#`, `AI-01` to `AI-16`, `TG-##`, `DD-#`, `L-##`, `F-##`, `INV-#`, `D-##`, `A-#`, `Q-A#`, `V-A#`, `R01` to `R31`; from 02 `T-##`, `M-##`, `SF-#`, `ADV-#`, `X-01` to `X-17`, `Q-T#`, `V-T#`, `R32` to `R60`, `AI-17` to `AI-24`, `TB10`, `C29`; from 03 `S-#`, `G-#`, `P-##`, `FF-##`, `X-18` to `X-25`, `Q-R#`, `R61`; from 04 `HS-##`, `PH-#`, `BU-##`, `STOP-##`, `FC-##`, `RTY-##`, `CTX-##`, `RUN-##`, `PRE-##`, `POST-##`, `RV-01` to `RV-10`, `RSP-##`, `SP-#`, `X-26` to `X-39`, `Q-H#`, `V-H#`, `R62` to `R80`.
