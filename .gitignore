@@ -6,3 +6,4 @@ context_files
 scenarios/*/snapshot/
 scenarios/*/live_state/
 __pycache__/
+.env
