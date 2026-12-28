@@ -3,3 +3,5 @@ context_files
 .terraform/
 *.tfstate*
 *.tfvars
+scenarios/*/snapshot/
+scenarios/*/live_state/
