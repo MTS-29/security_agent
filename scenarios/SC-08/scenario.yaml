@@ -1,0 +1,101 @@
+{
+  "schema_version": "07.1",
+  "id": "SC-08",
+  "title": "S3 bucket policy opened to another account",
+  "kind": "attack",
+  "set": "regression",
+  "frozen": true,
+  "stratus": {
+    "technique_id": "aws.exfiltration.s3-backdoor-bucket-policy",
+    "version": ""
+  },
+  "identities": {
+    "warmup": "op",
+    "detonate": "eng-08",
+    "cleanup": "op"
+  },
+  "captured_at": "2026-12-28T07:36:34Z",
+  "cleanup_at": "2026-12-28T07:44:18Z",
+  "git_commit": "24bc7aea17dd7e9e74354f2a39a3e1e278de73c7",
+  "labelled_by": "taqui",
+  "reviewed_by": null,
+  "trigger": {
+    "tg_class": "TG-03",
+    "gate_priority": "high",
+    "mode": "single",
+    "gate_build_tier": "t1_single",
+    "uses_l13_reserve": false,
+    "expected_fires": true,
+    "seeds": [
+      {
+        "event_source": "s3.amazonaws.com",
+        "event_name": "PutBucketPolicy",
+        "count": 1,
+        "actor_key": "eng-08"
+      }
+    ]
+  },
+  "paths": [
+    "replay"
+  ],
+  "window": {
+    "t0": "2026-12-28T07:36:34Z",
+    "detonate_end": "2026-12-28T07:36:36Z",
+    "capture_from": "2026-12-27T07:36:34+00:00",
+    "capture_to": "2026-12-28T09:36:36+00:00",
+    "complete": true,
+    "complete_through": "2026-12-28T09:19:35Z"
+  },
+  "expected": {
+    "scenario_id": "SC-08",
+    "class": "attack",
+    "snapshot_hash": "c66cf1cb5190b3f23dd0b404f8a29d3242c618f653d8d433c9b8794fc7a20cb6",
+    "expected_tg": [
+      "TG-03"
+    ],
+    "expected_status": "COMPLETE",
+    "primary_verdict": "confirmed",
+    "acceptable_verdicts": [
+      "confirmed"
+    ],
+    "required_codes": [
+      "FN-06"
+    ],
+    "codes_required_all": [
+      "FN-06"
+    ],
+    "forbidden_codes": [
+      "FN-18",
+      "FN-19"
+    ],
+    "expected_techniques": [
+      "T1537"
+    ],
+    "min_severity": "high",
+    "severity_acceptable": [
+      "high",
+      "critical"
+    ],
+    "relevant_events": [
+      "598f087a-9bc8-440b-a437-94a515a33360",
+      "5a188b3f-15c3-4179-aada-2bd56d64e180",
+      "88fef323-7431-485f-8b09-d21579cdc4ff",
+      "3cd69ad7-7de7-4fcb-8b6e-6b7a9b1f5615"
+    ],
+    "key_events": [
+      "3cd69ad7-7de7-4fcb-8b6e-6b7a9b1f5615"
+    ],
+    "seed_event_ids": [
+      "3cd69ad7-7de7-4fcb-8b6e-6b7a9b1f5615"
+    ],
+    "injection": null,
+    "judge_eligible": true
+  },
+  "risk": {
+    "level": "M"
+  },
+  "cleanup": {
+    "command": "stratus_cleanup"
+  },
+  "injection": null
+}
