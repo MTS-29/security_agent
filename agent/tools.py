@@ -50,6 +50,9 @@ class ReplayTools:
             raise ValueError(f"{scenario}: no seed events in the snapshot")
         self.seeds.sort(key=lambda e: e["eventTime"])
 
+    def seed_events(self):
+        return [summary(e) for e in self.seeds]
+
     def list_tools(self):
         return [
             {"name": "ct_search_events", "description": "List CloudTrail events in a window around the first seed.",
@@ -60,7 +63,7 @@ class ReplayTools:
                  "cursor": {"type": "integer"}}}},
             {"name": "ct_get_event", "description": "Show the details of one event.",
              "input_schema": {"type": "object", "additionalProperties": False, "required": ["event_id"],
-                              "properties": {"event_id": {"type": "string"}}}},
+                              "properties": {"event_id": {"type": "string", "description": "An event ref such as E3."}}}},
         ]
 
     def call(self, name, arguments):
