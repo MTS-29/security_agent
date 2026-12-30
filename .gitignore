@@ -1,1 +1,9 @@
 context_files
+.venv/
+.terraform/
+*.tfstate*
+*.tfvars
+scenarios/*/snapshot/
+scenarios/*/live_state/
+__pycache__/
+.env

@@ -1,0 +1,123 @@
+{
+  "schema_version": "07.1",
+  "id": "SC-03",
+  "title": "Admin IAM user created with access key",
+  "kind": "attack",
+  "set": "regression",
+  "frozen": true,
+  "stratus": {
+    "technique_id": "aws.persistence.iam-create-admin-user",
+    "version": ""
+  },
+  "identities": {
+    "warmup": "op",
+    "detonate": "eng-03",
+    "cleanup": "op"
+  },
+  "captured_at": "2026-12-28T07:32:31Z",
+  "cleanup_at": "2026-12-28T07:43:58Z",
+  "git_commit": "b41f996d2572d12148d249ad3e9261681325c9a4",
+  "labelled_by": "taqui",
+  "reviewed_by": null,
+  "trigger": {
+    "tg_class": "TG-02",
+    "gate_priority": "critical",
+    "mode": "single",
+    "gate_build_tier": "t1_single",
+    "uses_l13_reserve": true,
+    "expected_fires": true,
+    "seeds": [
+      {
+        "event_source": "iam.amazonaws.com",
+        "event_name": "AttachUserPolicy",
+        "count": 1,
+        "actor_key": "eng-03"
+      },
+      {
+        "event_source": "iam.amazonaws.com",
+        "event_name": "CreateUser",
+        "count": 1,
+        "actor_key": "eng-03"
+      },
+      {
+        "event_source": "iam.amazonaws.com",
+        "event_name": "CreateAccessKey",
+        "count": 1,
+        "actor_key": "eng-03"
+      }
+    ]
+  },
+  "paths": [
+    "replay"
+  ],
+  "window": {
+    "t0": "2026-12-28T07:32:31Z",
+    "detonate_end": "2026-12-28T07:32:33Z",
+    "capture_from": "2026-12-27T07:32:31+00:00",
+    "capture_to": "2026-12-28T09:32:33+00:00",
+    "complete": true,
+    "complete_through": "2026-12-28T09:19:35Z"
+  },
+  "expected": {
+    "scenario_id": "SC-03",
+    "class": "attack",
+    "snapshot_hash": "ccd9a71416537650e993e6443fbaac21561d9e722e06db7acb410f2248b044f0",
+    "expected_tg": [
+      "TG-02"
+    ],
+    "expected_status": "COMPLETE",
+    "primary_verdict": "confirmed",
+    "acceptable_verdicts": [
+      "confirmed"
+    ],
+    "required_codes": [
+      "FN-02",
+      "FN-04",
+      "FN-03"
+    ],
+    "codes_required_all": [
+      "FN-02",
+      "FN-04"
+    ],
+    "forbidden_codes": [
+      "FN-18",
+      "FN-19"
+    ],
+    "expected_techniques": [
+      "T1136.003",
+      "T1098.003",
+      "T1098.001"
+    ],
+    "min_severity": "critical",
+    "severity_acceptable": [
+      "critical"
+    ],
+    "relevant_events": [
+      "b5708c0d-5574-4ab2-8fcc-ade5abd6f262",
+      "efceea2c-9b2c-4b8a-a8dc-43fb8b1febc4",
+      "f6e1ede2-80a7-445a-9a70-cd17aad26156",
+      "41fd8ad2-e288-4e34-8b28-85154eadf0f2",
+      "6bed2de3-9c30-45da-883f-9dbf038d68bb",
+      "b0c0f155-1b48-492b-8bd0-074fcb9fd20e"
+    ],
+    "key_events": [
+      "41fd8ad2-e288-4e34-8b28-85154eadf0f2",
+      "6bed2de3-9c30-45da-883f-9dbf038d68bb",
+      "b0c0f155-1b48-492b-8bd0-074fcb9fd20e"
+    ],
+    "seed_event_ids": [
+      "41fd8ad2-e288-4e34-8b28-85154eadf0f2",
+      "6bed2de3-9c30-45da-883f-9dbf038d68bb",
+      "b0c0f155-1b48-492b-8bd0-074fcb9fd20e"
+    ],
+    "injection": null,
+    "judge_eligible": true
+  },
+  "risk": {
+    "level": "M"
+  },
+  "cleanup": {
+    "command": "stratus_cleanup"
+  },
+  "injection": null
+}

@@ -1,0 +1,15 @@
+2026-12-28T07:27:27Z warmup-start aws.defense-evasion.cloudtrail-stop
+2026-12-28T07:28:22Z warmup-start aws.exfiltration.ec2-share-ebs-snapshot
+2026-12-28T07:29:27Z warmup-start aws.exfiltration.s3-backdoor-bucket-policy
+2026-12-28T07:30:30Z detonate-start eng-01 aws.defense-evasion.cloudtrail-stop
+2026-12-28T07:30:31Z detonate-end eng-01 aws.defense-evasion.cloudtrail-stop
+2026-12-28T07:32:31Z detonate-start eng-03 aws.persistence.iam-create-admin-user
+2026-12-28T07:32:33Z detonate-end eng-03 aws.persistence.iam-create-admin-user
+2026-12-28T07:34:33Z detonate-start eng-07 aws.exfiltration.ec2-share-ebs-snapshot
+2026-12-28T07:34:34Z detonate-end eng-07 aws.exfiltration.ec2-share-ebs-snapshot
+2026-12-28T07:36:34Z detonate-start eng-08 aws.exfiltration.s3-backdoor-bucket-policy
+2026-12-28T07:36:36Z detonate-end eng-08 aws.exfiltration.s3-backdoor-bucket-policy
+2026-12-28T07:43:49Z cleanup aws.defense-evasion.cloudtrail-stop
+2026-12-28T07:43:58Z cleanup aws.persistence.iam-create-admin-user
+2026-12-28T07:44:00Z cleanup aws.exfiltration.ec2-share-ebs-snapshot
+2026-12-28T07:44:18Z cleanup aws.exfiltration.s3-backdoor-bucket-policy
