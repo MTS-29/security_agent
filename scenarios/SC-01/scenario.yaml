@@ -16,7 +16,7 @@
   },
   "captured_at": "2026-12-28T07:30:30Z",
   "cleanup_at": "2026-12-28T07:43:49Z",
-  "git_commit": "24bc7aea17dd7e9e74354f2a39a3e1e278de73c7",
+  "git_commit": "b41f996d2572d12148d249ad3e9261681325c9a4",
   "labelled_by": "taqui",
   "reviewed_by": null,
   "trigger": {
@@ -49,7 +49,7 @@
   "expected": {
     "scenario_id": "SC-01",
     "class": "attack",
-    "snapshot_hash": "29cd08ff1ea250e1bcb038afedd9b967dee3b2d159fa819879b51ffc61509cd1",
+    "snapshot_hash": "b137ee6adc2bdfffd49516028470ac36417f4c6df47a319428463b59958bbf72",
     "expected_tg": [
       "TG-01"
     ],

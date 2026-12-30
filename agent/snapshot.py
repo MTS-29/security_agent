@@ -37,6 +37,8 @@ ID_PATTERNS = [
     (re.compile(r"\b(?:[0-9a-fA-F]{1,4}:){4,7}[0-9a-fA-F]{1,4}\b"), lambda m, n: f"2001:db8::{n:x}"),
     (re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+"), lambda m, n: f"user{n}@example.com"),
 ]
+# Identities used to set up and clean up the lab. Their changes are not part of any scenario.
+LAB_OPERATORS = {"AccountFullAccessRole", "eng-ops"}
 KEEP = {"0.0.0.0"}
 SECRET_KEYS = {"sessionToken", "secretAccessKey"}
 
@@ -53,6 +55,12 @@ def actor_of(event):
     arn = str((event.get("requestParameters") or {}).get("roleArn", ""))
     tail = arn.rsplit("/", 1)[-1]
     return tail if tail in ACTORS else ""
+
+
+def is_lab_change(event):
+    """A write made by the lab operator (Stratus warmup/cleanup, Terraform). Reads stay as background."""
+    issuer = event.get("userIdentity", {}).get("sessionContext", {}).get("sessionIssuer", {})
+    return not actor_of(event) and issuer.get("userName") in LAB_OPERATORS and event.get("readOnly") is False
 
 
 class Scrubber:
@@ -109,11 +117,14 @@ def build(account="292383759497"):
         folder.mkdir(parents=True, exist_ok=True)
         for old in folder.glob("*.json.gz"):
             old.unlink()
-        objects, seed_ids, dropped = [], [], 0
+        objects, seed_ids, dropped, lab = [], [], 0, 0
         for path, records in raw:
             kept = []
             for event in records:
                 if not first <= when(event["eventTime"]) <= last:
+                    continue
+                if is_lab_change(event):
+                    lab += 1
                     continue
                 who = actor_of(event)
                 if who and who != actor:
@@ -138,11 +149,12 @@ def build(account="292383759497"):
         complete = newest >= last
         manifest = {"scenario": sid, "window": [first.isoformat(), last.isoformat()],
                     "window_complete": complete, "records_dropped": dropped,
+                    "lab_changes_removed": lab,
                     "seed_event_ids": [i for _, i in seed_ids], "objects": objects}
         (OUT / sid / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
         total = sum(o["records"] for o in objects)
         missing = seeds - {name for name, _ in seed_ids}
-        print(f"{sid}: {total} records, {len(seed_ids)} seeds, {dropped} dropped, "
+        print(f"{sid}: {total} records, {len(seed_ids)} seeds, {dropped} dropped, {lab} lab changes removed, "
               f"window {'complete' if complete else 'NOT complete yet'}"
               + (f", MISSING {sorted(missing)}" if missing else ""))
 

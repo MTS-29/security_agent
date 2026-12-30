@@ -6,6 +6,7 @@
   ],
   "window_complete": true,
   "records_dropped": 20,
+  "lab_changes_removed": 43,
   "seed_event_ids": [
     "3cd69ad7-7de7-4fcb-8b6e-6b7a9b1f5615"
   ],
@@ -306,15 +307,15 @@
     },
     {
       "file": "0050.json.gz",
-      "records": 19,
+      "records": 18,
       "sha256_raw": "2112c93fffb799dbda1332e477058334435fbd95be264463383c49b735e22fb0",
-      "sha256_scrubbed": "c1028c86c160fe8b299fcd87abbbc3bdcca793a1fa631c19ca33c89b56019d92"
+      "sha256_scrubbed": "58cac95b8ff6652dd00ae238cb67be6eb45a7a1dd3888d0ca7f056a0044f2007"
     },
     {
       "file": "0051.json.gz",
-      "records": 50,
+      "records": 49,
       "sha256_raw": "a79dca6b07ce44a8a3547d633d37a735d6472dc75ef52ed2784c4ed671068e01",
-      "sha256_scrubbed": "2b4ae597cd830b57abe2254c3afc0cb73d090cc14558e158a422cdf7faacdeb8"
+      "sha256_scrubbed": "9d148462072541a52956e2b632cbd52c83ee7d37b3e0ee7db9b607492ce15e6b"
     },
     {
       "file": "0052.json.gz",
@@ -342,9 +343,9 @@
     },
     {
       "file": "0056.json.gz",
-      "records": 52,
+      "records": 51,
       "sha256_raw": "99ca8e625e6f8e1ca885d8765f02acf6c1f56fe323c80ca593b1a53f7dddaca7",
-      "sha256_scrubbed": "ee7b3cdec41cd166d0096a79cad1d065d79c1ade0bcc8b40842e15a150de776a"
+      "sha256_scrubbed": "58a7882b2ce93f27f9f818a5dc22feb56427c1cad48340115bd27655ec477316"
     },
     {
       "file": "0057.json.gz",
@@ -360,9 +361,9 @@
     },
     {
       "file": "0059.json.gz",
-      "records": 50,
+      "records": 42,
       "sha256_raw": "b806d3270c9870b70efb3be4405c96865455d795cf48a69b1ddf5cbc70be123e",
-      "sha256_scrubbed": "99aadfde4c2a9c98ceca3977fb3923daed8b991f288948267e2552166cca4fc2"
+      "sha256_scrubbed": "4dc290a31f1ef2b686f911a02b51da58a174229995b16db96be440c8aaa47087"
     },
     {
       "file": "0060.json.gz",
@@ -372,15 +373,15 @@
     },
     {
       "file": "0061.json.gz",
-      "records": 15,
+      "records": 14,
       "sha256_raw": "3b2b9ca33417a1cbb98beb907bb22d1f7e87901f6b4935fd4bfaef82b291b9ed",
-      "sha256_scrubbed": "f67aaf09b6b24024d5b657d1dd4f6ca662a9fb0b6b8bfc77da477d2ee201fe23"
+      "sha256_scrubbed": "0c0e6af6a69984a7e49404f27edc0937e9629b402b7dfc48e6862ee0ccd514a5"
     },
     {
       "file": "0062.json.gz",
-      "records": 74,
+      "records": 66,
       "sha256_raw": "29dc23b451fbc2c54b81097a9dcc0c6941652ac85feb8e233f85c7ec9d1a1462",
-      "sha256_scrubbed": "b2ac2b44c2e0bceb84bb78ee126baebcc7f6b24a2ad28d52883100522b7d06c1"
+      "sha256_scrubbed": "1eef2723a5d9d214dbf20f770876b79b358baf022efaaa64fc001987fb4d67e7"
     },
     {
       "file": "0063.json.gz",
@@ -510,15 +511,15 @@
     },
     {
       "file": "0084.json.gz",
-      "records": 32,
+      "records": 26,
       "sha256_raw": "2be46b4f9942fb9ca877dadc5379de82906218549f0bf4a4d53c6ca1825ea7a5",
-      "sha256_scrubbed": "84e553db00b2e33ec0a12398e3f8fe8c8b8cf7ca1ce7f52d2dd3a8564cd4a576"
+      "sha256_scrubbed": "1ff3e043b33b2dd11e10a15197fa049a9abea219a318d58f30dc1267ca7b6b31"
     },
     {
       "file": "0085.json.gz",
-      "records": 5,
+      "records": 1,
       "sha256_raw": "4f570261407c5e701f7a4b27146ffcc682ad1e2ec521594422e6d45f8b68867e",
-      "sha256_scrubbed": "243d8fa7af16c6961d09923f3a01a3a96dce1eeafa9ef9176caf7d6e8150e08e"
+      "sha256_scrubbed": "7c0c29ecb1524f1345a88c990700c51a2129219dbae997425025c0e2317a6f56"
     },
     {
       "file": "0086.json.gz",
@@ -534,15 +535,15 @@
     },
     {
       "file": "0088.json.gz",
-      "records": 56,
+      "records": 43,
       "sha256_raw": "4ccc018c8deacc6fab3a272e269de91836e8ee86222947487be81522ff8d9e26",
-      "sha256_scrubbed": "b3977e3a84069322c9b428db3d7c58c7fced4d047a4cab2470c2a69b193d3592"
+      "sha256_scrubbed": "1d4630be757203c70e577236f67e6e41dead97f4a87d297d69bf32c018c81fd6"
     },
     {
       "file": "0089.json.gz",
       "records": 4,
       "sha256_raw": "0b00fdf1498b8aaee52a9410e1ed6cbac07fc61f5e7cd0336d848517f68783bd",
-      "sha256_scrubbed": "c59d0aef71422d4fdf3e7f90588361301bf543e89f93cee440315e0d2dd89e70"
+      "sha256_scrubbed": "dc90c5b765ef45bb6b20f25bbd713a2d270b5c6830b9f98df8c5e090f25ff137"
     }
   ]
 }
