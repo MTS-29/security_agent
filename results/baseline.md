@@ -15,3 +15,9 @@ First harmless cases (30 Dec, 3 runs, before fixes)
 BN-02 key rotation: passed 2/3, wrongly confirmed 1/3
 BN-05 CI role stops test trail: 0/3 (needs human 2, confirmed 1)
 BN-05 run 2: right verdict rejected by validator, model then said confirmed
+
+Verdict rules added to the system prompt (30 Dec, 3 runs, 6 cases): 3/6, 3/6, 3/6
+BN-02 3/3, BN-05 3/3, SC-01 3/3, no benign case called confirmed
+SC-03 confirmed 3/3 but cloud_account_created now missing
+SC-07 0/3, SC-08 0/3: still suspicious_needs_human
+Rules were written knowing these cases
