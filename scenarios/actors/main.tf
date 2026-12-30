@@ -18,7 +18,7 @@ data "aws_iam_session_context" "me" {
 }
 
 resource "aws_iam_role" "actor" {
-  for_each = toset(["eng-ops", "eng-01", "eng-03", "eng-07", "eng-08"])
+  for_each = toset(["eng-ops", "eng-01", "eng-02", "eng-03", "eng-07", "eng-08", "ci-apply"])
   name     = each.key
   assume_role_policy = jsonencode({
     Version = "2012-10-17"

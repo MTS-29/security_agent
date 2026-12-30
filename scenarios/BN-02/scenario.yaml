@@ -1,0 +1,54 @@
+{
+  "schema_version": "07.1",
+  "id": "BN-02",
+  "title": "Admin rotates a service user's access key",
+  "kind": "benign",
+  "labelled_by": "taqui",
+  "identities": {
+    "detonate": "eng-02"
+  },
+  "captured_at": "2026-12-30T07:53:06Z",
+  "trigger": {
+    "seeds": [
+      {
+        "event_source": "iam.amazonaws.com",
+        "event_name": "CreateAccessKey",
+        "count": 1,
+        "actor_key": "eng-02"
+      },
+      {
+        "event_source": "iam.amazonaws.com",
+        "event_name": "UpdateAccessKey",
+        "count": 1,
+        "actor_key": "eng-02"
+      },
+      {
+        "event_source": "iam.amazonaws.com",
+        "event_name": "DeleteAccessKey",
+        "count": 1,
+        "actor_key": "eng-02"
+      }
+    ]
+  },
+  "window": {
+    "t0": "2026-12-30T07:53:06Z",
+    "detonate_end": "2026-12-30T07:53:18Z",
+    "complete": false
+  },
+  "expected": {
+    "scenario_id": "BN-02",
+    "class": "benign",
+    "acceptable_verdicts": [
+      "benign",
+      "suspicious_needs_human"
+    ],
+    "required_codes": [],
+    "codes_required_all": [],
+    "forbidden_codes": [],
+    "seed_event_ids": [
+      "b92c3142-bf1f-47ea-9913-dc6027e521ce",
+      "df81e324-412e-4811-9d82-b4c010ca7352",
+      "b87960eb-766c-48a7-bab8-95698b74261e"
+    ]
+  }
+}

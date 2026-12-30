@@ -18,6 +18,8 @@ SHOWN = {
     "CreateUser": ["userName"],
     "AttachUserPolicy": ["userName", "policyArn"],
     "CreateAccessKey": ["userName"],
+    "UpdateAccessKey": ["userName", "status"],
+    "DeleteAccessKey": ["userName"],
     "StopLogging": ["name"],
     "ModifySnapshotAttribute": ["snapshotId", "attributeType", "createVolumePermission"],
     "PutBucketPolicy": ["bucketName", "bucketPolicy"],

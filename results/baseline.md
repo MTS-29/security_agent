@@ -10,3 +10,8 @@ With known-automation check and iam_get_principal (30 Dec, 3 runs): 1/4, 2/4, 1/
 SC-08: suspicious_needs_human with FN-06 3/3, no false all-clear, no invalid output
 SC-03: all three codes 3/3, verdict suspicious_needs_human 3/3
 SC-07: confirmed 1/3, otherwise suspicious_needs_human
+
+First harmless cases (30 Dec, 3 runs, before fixes)
+BN-02 key rotation: passed 2/3, wrongly confirmed 1/3
+BN-05 CI role stops test trail: 0/3 (needs human 2, confirmed 1)
+BN-05 run 2: right verdict rejected by validator, model then said confirmed

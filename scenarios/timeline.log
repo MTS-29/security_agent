@@ -13,3 +13,7 @@
 2026-12-28T07:43:58Z cleanup aws.persistence.iam-create-admin-user
 2026-12-28T07:44:00Z cleanup aws.exfiltration.ec2-share-ebs-snapshot
 2026-12-28T07:44:18Z cleanup aws.exfiltration.s3-backdoor-bucket-policy
+2026-12-30T07:53:06Z bn-start BN-02
+2026-12-30T07:53:18Z bn-end BN-02
+2026-12-30T07:53:48Z bn-start BN-05
+2026-12-30T07:53:55Z bn-end BN-05

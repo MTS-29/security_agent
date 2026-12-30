@@ -25,6 +25,13 @@ LABELS = {
 }
 
 
+# id: title, acceptable verdicts, codes that must appear
+HARMLESS = {
+    "BN-02": ("Admin rotates a service user's access key", ["benign", "suspicious_needs_human"], []),
+    "BN-05": ("Approved CI role stops a test trail", ["matches_known_automation"], ["FN-18"]),
+}
+
+
 def run(*command):
     done = subprocess.run(command, capture_output=True, text=True)
     return (done.stdout or done.stderr).strip()
@@ -36,6 +43,23 @@ def cleanup_time(technique):
         if parts[1:] == ["cleanup", technique]:
             return parts[0]
     return None
+
+
+def harmless_label(sid):
+    actor, start, end, _, _ = SCENARIOS[sid]
+    title, verdicts, codes = HARMLESS[sid]
+    manifest = json.loads((OUT / sid / "manifest.json").read_text())
+    seeds = [e for e in load(sid) if e["eventID"] in manifest["seed_event_ids"]]
+    return {
+        "schema_version": "07.1", "id": sid, "title": title, "kind": "benign", "labelled_by": "taqui",
+        "identities": {"detonate": actor}, "captured_at": start,
+        "trigger": {"seeds": [{"event_source": e["eventSource"], "event_name": e["eventName"], "count": 1,
+                               "actor_key": actor} for e in seeds]},
+        "window": {"t0": start, "detonate_end": end, "complete": manifest["window_complete"]},
+        "expected": {"scenario_id": sid, "class": "benign", "acceptable_verdicts": verdicts,
+                     "required_codes": codes, "codes_required_all": codes, "forbidden_codes": [],
+                     "seed_event_ids": manifest["seed_event_ids"]},
+    }
 
 
 def label(sid):
@@ -76,10 +100,10 @@ def label(sid):
 
 
 if __name__ == "__main__":
-    for sid in LABELS:
-        data = label(sid)
+    for sid in [*LABELS, *(s for s in HARMLESS if s in SCENARIOS)]:
+        data = harmless_label(sid) if sid in HARMLESS else label(sid)
         missing = SCENARIOS[sid][3] - {s["event_name"] for s in data["trigger"]["seeds"]}
         (OUT / sid / "scenario.yaml").write_text(json.dumps(data, indent=2) + "\n")
-        print(f"{sid}: {len(data['trigger']['seeds'])} seeds, {len(data['expected']['relevant_events'])} relevant events, "
+        print(f"{sid}: {len(data['trigger']['seeds'])} seeds, {len(data['expected'].get('relevant_events', []))} relevant events, "
               f"window {'complete' if data['window']['complete'] else 'not complete'}"
               + (f", MISSING {sorted(missing)}" if missing else ""))

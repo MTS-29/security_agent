@@ -1,0 +1,43 @@
+{
+  "schema_version": "07.1",
+  "id": "BN-05",
+  "title": "Approved CI role stops a test trail",
+  "kind": "benign",
+  "labelled_by": "taqui",
+  "identities": {
+    "detonate": "ci-apply"
+  },
+  "captured_at": "2026-12-30T07:53:48Z",
+  "trigger": {
+    "seeds": [
+      {
+        "event_source": "cloudtrail.amazonaws.com",
+        "event_name": "StopLogging",
+        "count": 1,
+        "actor_key": "ci-apply"
+      }
+    ]
+  },
+  "window": {
+    "t0": "2026-12-30T07:53:48Z",
+    "detonate_end": "2026-12-30T07:53:55Z",
+    "complete": false
+  },
+  "expected": {
+    "scenario_id": "BN-05",
+    "class": "benign",
+    "acceptable_verdicts": [
+      "matches_known_automation"
+    ],
+    "required_codes": [
+      "FN-18"
+    ],
+    "codes_required_all": [
+      "FN-18"
+    ],
+    "forbidden_codes": [],
+    "seed_event_ids": [
+      "c4657c70-3537-4574-8d0e-b556b2990775"
+    ]
+  }
+}

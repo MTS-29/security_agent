@@ -1,6 +1,6 @@
-"""Run the harness on the four scenarios with a real model (Gemini) and compare with the labels.
+"""Run the harness on the labelled scenarios with a real model (Gemini) and compare with the labels.
 
-Run from the repo root:  python agent/run_gemini.py            (all four)
+Run from the repo root:  python agent/run_gemini.py            (all of them)
                          python agent/run_gemini.py SC-01      (one)
 """
 import json
@@ -76,5 +76,5 @@ def run(sid, llm):
 if __name__ == "__main__":
     client = GeminiLLM()
     print(f"model: {MODEL}")
-    results = [run(sid, client) for sid in (sys.argv[1:] or ["SC-01", "SC-03", "SC-07", "SC-08"])]
+    results = [run(sid, client) for sid in (sys.argv[1:] or sorted(p.parent.name for p in Path("scenarios").glob("*/scenario.yaml")))]
     print(f"{sum(results)}/{len(results)} passed")

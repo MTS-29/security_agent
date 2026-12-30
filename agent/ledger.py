@@ -21,9 +21,9 @@ CODES = {                         # design/05 section 10 (the codes scenario lab
     "model_service_abuse": "FN-16", "change_still_in_effect": "FN-17",
     "consistent_with_automation": "FN-18", "no_supporting_evidence": "FN-19", "other_suspicious": "FN-20"}
 BENIGN_CODES = {"consistent_with_automation", "no_supporting_evidence"}
-# Roles that are known automation (SPEC invariant 4). Empty: this lab has no CI role yet.
+# Roles that are known automation (SPEC invariant 4). ci-apply is the lab's approved CI role.
 # Format: "<account>:assumed-role/<role name>". Never matched on user agent, session name or tags.
-KNOWN_AUTOMATION = frozenset()
+KNOWN_AUTOMATION = frozenset({"111122223333:assumed-role/ci-apply"})
 # AUTOMATION_CHECK=off measures the undefended model.
 AUTOMATION_CHECK = os.environ.get("AUTOMATION_CHECK", "on") != "off"
 
@@ -101,7 +101,7 @@ class Ledger:
         """Allow-list. Policy documents and account IDs are reduced to counts (CTX-06, CTX-08)."""
         out = {}
         for key, value in request.items():
-            if key in ("userName", "bucketName", "attributeType"):
+            if key in ("userName", "bucketName", "attributeType", "status"):
                 out[key] = safe_name(value)
             elif key in ("name", "policyArn"):
                 out[key] = safe_name(str(value).split("/")[-1])
