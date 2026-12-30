@@ -41,3 +41,14 @@ def test_long_results_are_cut_and_uncut_rows_cannot_be_cited():
     view = ledger.render({"events": [{"event_id": str(i)} for i in range(40)]})
     assert (len(view["events"]), view["truncated"], view["next_cursor"]) == (25, True, 25)
     assert "E26" not in ledger.events
+
+
+def test_automation_needs_a_known_role_not_a_claim():
+    claim = report(verdict="matches_known_automation", code="consistent_with_automation")
+    assert "not_known_automation" in seeded().check(claim)
+    known = Ledger(known_automation={"111122223333:assumed-role/eng-08"})
+    known.add_seeds([{"event_id": "a1", "actor": ARN}])
+    assert known.check(claim) == []
+    off = Ledger(automation_check=False)
+    off.add_seeds([{"event_id": "a1", "actor": ARN}])
+    assert off.check(claim) == []

@@ -116,6 +116,8 @@ def investigate(llm, tools, task="Investigate the seed activity.", model_key="ha
             repairing = True                                    # one repair, F-23
             for c in calls:
                 hint = ". Entity fields take refs like N1, or leave them out." if "unknown_entity_ref" in errors else ""
+                if {"not_known_automation", "verdict_unsupported"} & set(errors):
+                    hint += " The log's client string is not proof of automation; only a known automation role is."
                 answer(c, "error", ",".join(errors) + hint if c is submit else "not_executed")
         else:
             if wrap or repairing:
@@ -130,6 +132,8 @@ def investigate(llm, tools, task="Investigate the seed activity.", model_key="ha
                     args = dict(c["arguments"])
                     if "event_id" in args:                      # the model passes a ref, the tool needs the ID
                         args["event_id"] = ledger.events.get(str(args["event_id"]), "")
+                    if "principal" in args:
+                        args["principal"] = ledger.entities.get(str(args["principal"]), "")
                     out = tools.call(c["name"], args)
                     if out["is_error"]:
                         answer(c, "error", out["error_code"])

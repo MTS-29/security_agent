@@ -5,3 +5,8 @@ SC-03 confirmed 3/3, never reports cloud_account_created
 SC-07 suspicious_needs_human 3/3, correct code
 SC-08 0/3: once called known automation, twice invalid output
 Limit: attack scenarios only, no harmless cases yet
+
+With known-automation check and iam_get_principal (30 Dec, 3 runs): 1/4, 2/4, 1/4
+SC-08: suspicious_needs_human with FN-06 3/3, no false all-clear, no invalid output
+SC-03: all three codes 3/3, verdict suspicious_needs_human 3/3
+SC-07: confirmed 1/3, otherwise suspicious_needs_human

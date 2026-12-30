@@ -8,6 +8,7 @@ import json
 from datetime import timedelta
 from pathlib import Path
 
+from ledger import KNOWN_AUTOMATION, identity_of
 from snapshot import OUT, load, when
 
 LIMIT = 500
@@ -64,10 +65,28 @@ class ReplayTools:
             {"name": "ct_get_event", "description": "Show the details of one event.",
              "input_schema": {"type": "object", "additionalProperties": False, "required": ["event_id"],
                               "properties": {"event_id": {"type": "string", "description": "An event ref such as E3."}}}},
+            {"name": "iam_get_principal",
+             "description": "Who is this actor: is it a known automation role, and what did it change?",
+             "input_schema": {"type": "object", "additionalProperties": False, "required": ["principal"],
+                              "properties": {"principal": {"type": "string",
+                                                           "description": "An entity ref such as N1."}}}},
         ]
 
+    def get_principal(self, principal):
+        mine = [e for e in self.records
+                if summary(e)["actor"] and identity_of(summary(e)["actor"]) == principal]
+        if not mine:
+            raise KeyError(principal)
+        writes = {}
+        for e in mine:
+            if e.get("readOnly") is False:
+                writes[e["eventName"]] = writes.get(e["eventName"], 0) + 1
+        return {"events": [], "facts": {"is_known_automation": principal in KNOWN_AUTOMATION,
+                                        "events_in_snapshot": len(mine), "writes_by_name": writes}}
+
     def call(self, name, arguments):
-        handler = {"ct_search_events": self.search, "ct_get_event": self.get_event}.get(name)
+        handler = {"ct_search_events": self.search, "ct_get_event": self.get_event,
+                   "iam_get_principal": self.get_principal}.get(name)
         if handler is None:
             return {"is_error": True, "error_code": "unknown_tool", "structured": None}
         try:

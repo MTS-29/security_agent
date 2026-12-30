@@ -21,10 +21,12 @@ def root(tmp_path):
 
 def test_events_come_back_through_mcp(root):
     with McpTools("SC-01", root) as tools:
-        assert [t["name"] for t in tools.list_tools()] == ["ct_search_events", "ct_get_event"]
+        assert [t["name"] for t in tools.list_tools()] == ["ct_search_events", "ct_get_event", "iam_get_principal"]
         assert tools.seed_events()[0]["event_id"] == "x1"
         out = tools.call("ct_search_events", {})
         assert out["structured"]["events"][0]["name"] == "StopLogging"
+        who = tools.call("iam_get_principal", {"principal": "111122223333:assumed-role/eng-01"})
+        assert who["structured"]["facts"]["is_known_automation"] is False
 
 
 def test_server_refuses_bad_and_excess_calls(root):
