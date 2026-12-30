@@ -125,7 +125,13 @@ class ReplayTools:
         e = self.by_id[event_id]
         request = e.get("requestParameters") or {}
         shown = {k: request[k] for k in SHOWN.get(e["eventName"], []) if k in request}
-        return {"events": [summary(e)], "facts": {"request": shown, "hidden_request_keys": len(request) - len(shown)}}
+        hidden = len(request) - len(shown)
+        if e["eventName"] in ("UpdateAccessKey", "DeleteAccessKey") and request.get("accessKeyId"):
+            # Which key was touched: one made during the logged period, or one that existed before.
+            made = {((r.get("responseElements") or {}).get("accessKey") or {}).get("accessKeyId")
+                    for r in self.records if r["eventName"] == "CreateAccessKey"}
+            shown["key_created_in_window"] = request["accessKeyId"] in made
+        return {"events": [summary(e)], "facts": {"request": shown, "hidden_request_keys": hidden}}
 
     def close(self):
         pass

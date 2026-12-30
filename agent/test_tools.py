@@ -46,3 +46,17 @@ def test_errors_are_typed(tmp_path):
     assert tools.call("ct_get_event", {"event_id": "nope"})["error_code"] == "not_found"
     assert tools.call("ct_search_events", {"shell": "rm"})["error_code"] == "bad_arguments"
     assert tools.call("delete_trail", {})["error_code"] == "unknown_tool"
+
+def test_shows_whether_the_touched_key_is_new():
+    tools = ReplayTools.__new__(ReplayTools)
+    base = {"eventTime": "2026-01-01T00:00:00Z", "eventSource": "iam.amazonaws.com"}
+    create = dict(base, eventID="c", eventName="CreateAccessKey",
+                  responseElements={"accessKey": {"accessKeyId": "NEW"}})
+    events = [create] + [dict(base, eventID=k, eventName="DeleteAccessKey",
+                              requestParameters={"userName": "u", "accessKeyId": k}) for k in ("NEW", "OLD")]
+    tools.records = events
+    tools.by_id = {e["eventID"]: e for e in events}
+    assert tools.get_event("NEW")["facts"]["request"]["key_created_in_window"] is True
+    old = tools.get_event("OLD")["facts"]
+    assert old["request"] == {"userName": "u", "key_created_in_window": False}
+    assert "OLD" not in str(old)

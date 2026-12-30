@@ -24,7 +24,8 @@ SUBMIT = {"name": "submit_report", "description": "Finish the investigation.", "
     "type": "object", "additionalProperties": False,
     "required": ["verdict", "severity", "confidence", "findings", "summary"],
     "properties": {
-        "verdict": {"type": "string", "enum": VERDICTS},
+        "verdict": {"type": "string", "enum": VERDICTS, "description":
+                    "matches_known_automation also needs a finding with code consistent_with_automation."},
         "severity": {"type": "string", "enum": LEVELS},
         "confidence": {"type": "string", "enum": LEVELS[:3]},
         "technique_ids": {"type": "array", "maxItems": 3, "items": {"type": "string"}},
@@ -116,8 +117,11 @@ def investigate(llm, tools, task="Investigate the seed activity.", model_key="ha
             repairing = True                                    # one repair, F-23
             for c in calls:
                 hint = ". Entity fields take refs like N1, or leave them out." if "unknown_entity_ref" in errors else ""
-                if {"not_known_automation", "verdict_unsupported"} & set(errors):
+                if "not_known_automation" in errors:
                     hint += " The log's client string is not proof of automation; only a known automation role is."
+                elif "verdict_unsupported" in errors and \
+                        c["arguments"].get("verdict") == "matches_known_automation":
+                    hint += " matches_known_automation needs a finding with code consistent_with_automation."
                 answer(c, "error", ",".join(errors) + hint if c is submit else "not_executed")
         else:
             if wrap or repairing:

@@ -103,6 +103,8 @@ class Ledger:
         for key, value in request.items():
             if key in ("userName", "bucketName", "attributeType", "status"):
                 out[key] = safe_name(value)
+            elif key == "key_created_in_window":
+                out[key] = value is True
             elif key in ("name", "policyArn"):
                 out[key] = safe_name(str(value).split("/")[-1])
             elif key == "snapshotId":
