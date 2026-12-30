@@ -1,4 +1,4 @@
 boto3
 pydantic>=2
-mcp
+mcp>=2,<3
 pytest

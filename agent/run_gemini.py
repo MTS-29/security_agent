@@ -9,7 +9,7 @@ from pathlib import Path
 
 from gemini import MODEL, GeminiLLM
 from loop import investigate
-from tools import ReplayTools
+from mcp_client import McpTools
 
 
 def score(report, expected):
@@ -53,7 +53,8 @@ def run(sid, llm):
     expected = json.loads((Path("scenarios") / sid / "scenario.yaml").read_text())["expected"]
     llm.error = None
     recorder = Recorder(llm)
-    out = investigate(recorder, ReplayTools(sid))
+    with McpTools(sid) as tools:
+        out = investigate(recorder, tools)
     report = out["report"] or {}
     passed = out["status"] == "COMPLETE" and score(report, expected)
     codes = [f["code_id"] for f in report.get("findings", [])]

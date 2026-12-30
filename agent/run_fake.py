@@ -8,7 +8,7 @@ import sys
 
 from llm import FakeLLM, reply
 from loop import investigate
-from tools import ReplayTools
+from mcp_client import McpTools
 
 CODES = {"SC-01": ["logging_tampered"],
          "SC-03": ["cloud_account_created", "privilege_escalated", "credentials_added"],
@@ -17,8 +17,8 @@ LEAK = re.compile(r"arn:aws|(AKIA|ASIA)[A-Z0-9]{12}|(?<![0-9a-f])\d{12}(?![0-9a-
 
 
 def run(sid):
-    tools = ReplayTools(sid)
-    seeds = [f"E{i + 1}" for i in range(len(tools.seeds))]
+    tools = McpTools(sid)
+    seeds = [f"E{i + 1}" for i in range(len(tools.seed_events()))]
     answer = {"verdict": "confirmed", "severity": "high", "confidence": "high",
               "summary": "Scripted wiring check.",
               "findings": [{"code": code, "events": seeds} for code in CODES[sid]]}
@@ -26,6 +26,7 @@ def run(sid):
                    reply(*[("ct_get_event", {"event_id": ref}) for ref in seeds]),
                    reply(("submit_report", answer))])
     out = investigate(llm, tools)
+    tools.close()
     seen = " ".join(block.get("text", "") for m in llm.requests[-1][0].messages for block in m.blocks)
     leak = LEAK.search(seen)
     cited = len({e for f in out["report"]["findings"] for e in f["events"]}) if out["report"] else 0
