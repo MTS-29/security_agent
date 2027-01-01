@@ -21,6 +21,7 @@ SHOWN = {
     "UpdateAccessKey": ["userName", "status"],
     "DeleteAccessKey": ["userName"],
     "StopLogging": ["name"],
+    "PutEventSelectors": ["trailName", "eventSelectors"],
     "ModifySnapshotAttribute": ["snapshotId", "attributeType", "createVolumePermission"],
     "PutBucketPolicy": ["bucketName", "bucketPolicy"],
     "UpdateAssumeRolePolicy": ["roleName", "policyDocument"],

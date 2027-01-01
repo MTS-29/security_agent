@@ -105,7 +105,9 @@ class Ledger:
                 out[key] = safe_name(value)
             elif key == "key_created_in_window":
                 out[key] = value is True
-            elif key in ("name", "policyArn"):
+            elif key == "eventSelectors":
+                out.update(self.selector_facts(value))
+            elif key in ("name", "policyArn", "trailName"):
                 out[key] = safe_name(str(value).split("/")[-1])
             elif key == "snapshotId":
                 out["snapshot"] = self.entity(str(value))
@@ -116,6 +118,14 @@ class Ledger:
             elif key in ("bucketPolicy", "policyDocument"):
                 out.update(self.policy_facts(value))
         return out
+
+    def selector_facts(self, selectors):
+        """What the trail still records. Resource lists are left out."""
+        try:
+            # Leaving includeManagementEvents out means true.
+            return {"management_events_recorded": any(s.get("includeManagementEvents", True) for s in selectors)}
+        except (TypeError, AttributeError):
+            return {"selectors": "unreadable"}
 
     def policy_facts(self, policy):
         try:

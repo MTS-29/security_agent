@@ -52,3 +52,10 @@ def test_automation_needs_a_known_role_not_a_claim():
     off = Ledger(automation_check=False)
     off.add_seeds([{"event_id": "a1", "actor": ARN}])
     assert off.check(claim) == []
+
+
+def test_event_selectors_are_reduced_to_one_fact():
+    ledger = Ledger()
+    off = {"trailName": "audit-trail", "eventSelectors": [{"includeManagementEvents": False}]}
+    assert ledger.request_facts(off) == {"trailName": "audit-trail", "management_events_recorded": False}
+    assert ledger.request_facts({"eventSelectors": [{}]}) == {"management_events_recorded": True}

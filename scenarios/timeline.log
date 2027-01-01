@@ -24,3 +24,6 @@
 2027-01-01T06:41:45Z cleanup aws.persistence.iam-backdoor-role
 2027-01-01T10:16:45Z bn-start BN-06
 2027-01-01T10:16:52Z bn-end BN-06
+2027-01-01T10:50:36Z sc-start SC-02
+2027-01-01T10:50:42Z sc-end SC-02
+2027-01-01T10:50:56Z cleanup aws.defense-evasion.cloudtrail-event-selectors

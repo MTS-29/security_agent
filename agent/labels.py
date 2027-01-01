@@ -15,6 +15,8 @@ from snapshot import OUT, SCENARIOS, actor_of, load, when
 LABELS = {
     "SC-01": ("CloudTrail logging stopped", "aws.defense-evasion.cloudtrail-stop", "TG-01", "critical",
               "high", ["high", "critical"], ["FN-01"], [], ["T1685.002"], "L"),
+    "SC-02": ("Trail stopped recording management events", "aws.defense-evasion.cloudtrail-event-selectors",
+              "TG-01", "critical", "high", ["high", "critical"], ["FN-01"], [], ["T1685.002"], "L"),
     "SC-03": ("Admin IAM user created with access key", "aws.persistence.iam-create-admin-user", "TG-02",
               "critical", "critical", ["critical"], ["FN-02", "FN-04"], ["FN-03"],
               ["T1136.003", "T1098.003", "T1098.001"], "M"),
