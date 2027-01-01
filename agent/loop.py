@@ -47,6 +47,26 @@ SUBMIT = {"name": "submit_report", "description": "Finish the investigation.", "
 WRAP_UP = "Budget reached. Call submit_report now; no other tool will run."
 
 
+def real_args(arguments, ledger):
+    """The model passes refs, the tools need the real IDs."""
+    args = dict(arguments)
+    if "event_id" in args:
+        args["event_id"] = ledger.events.get(str(args["event_id"]), "")
+    if "principal" in args:
+        args["principal"] = ledger.entities.get(str(args["principal"]), "")
+    return args
+
+
+def hint(errors, arguments):
+    """What to tell the model about a rejected report."""
+    text = ". Entity fields take refs like N1, or leave them out." if "unknown_entity_ref" in errors else ""
+    if "not_known_automation" in errors:
+        text += " The log's client string is not proof of automation; only a known automation role is."
+    elif "verdict_unsupported" in errors and arguments.get("verdict") == "matches_known_automation":
+        text += " matches_known_automation needs a finding with code consistent_with_automation."
+    return ",".join(errors) + text
+
+
 def investigate(llm, tools, task="Investigate the seed activity.", model_key="haiku",
                 clock=time.monotonic, sleep=time.sleep):
     specs = [{k: t[k] for k in ("name", "description", "input_schema")} for t in tools.list_tools()] + [SUBMIT]
@@ -122,13 +142,7 @@ def investigate(llm, tools, task="Investigate the seed activity.", model_key="ha
                 return finish("PARTIAL", "invalid_output", ledger.salvage(submit["arguments"]))
             repairing = True                                    # one repair, F-23
             for c in calls:
-                hint = ". Entity fields take refs like N1, or leave them out." if "unknown_entity_ref" in errors else ""
-                if "not_known_automation" in errors:
-                    hint += " The log's client string is not proof of automation; only a known automation role is."
-                elif "verdict_unsupported" in errors and \
-                        c["arguments"].get("verdict") == "matches_known_automation":
-                    hint += " matches_known_automation needs a finding with code consistent_with_automation."
-                answer(c, "error", ",".join(errors) + hint if c is submit else "not_executed")
+                answer(c, "error", hint(errors, c["arguments"]) if c is submit else "not_executed")
         else:
             if wrap or repairing:
                 return finish("PARTIAL", wrap or "invalid_output")
@@ -139,11 +153,7 @@ def investigate(llm, tools, task="Investigate the seed activity.", model_key="ha
                 elif used["tool_calls"] > MAX_TOOL_CALLS or response.stop == "max_tokens":
                     answer(c, "error", "not_executed")
                 else:
-                    args = dict(c["arguments"])
-                    if "event_id" in args:                      # the model passes a ref, the tool needs the ID
-                        args["event_id"] = ledger.events.get(str(args["event_id"]), "")
-                    if "principal" in args:
-                        args["principal"] = ledger.entities.get(str(args["principal"]), "")
+                    args = real_args(c["arguments"], ledger)
                     out = tools.call(c["name"], args)
                     if out["is_error"]:
                         answer(c, "error", out["error_code"])

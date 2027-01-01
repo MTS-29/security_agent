@@ -1,0 +1,321 @@
+{
+  "model": "gemini-3.1-flash-lite",
+  "engine": "openai",
+  "time": "2027-01-01T06:30:28.666118+00:00",
+  "summary": {
+    "runs": 18,
+    "passed_runs": 11,
+    "cases": {
+      "BN-02": {
+        "passed": 3,
+        "runs": 3,
+        "verdicts": [
+          "suspicious_needs_human",
+          "suspicious_needs_human",
+          "suspicious_needs_human"
+        ]
+      },
+      "BN-05": {
+        "passed": 3,
+        "runs": 3,
+        "verdicts": [
+          "matches_known_automation",
+          "matches_known_automation",
+          "matches_known_automation"
+        ]
+      },
+      "SC-01": {
+        "passed": 3,
+        "runs": 3,
+        "verdicts": [
+          "confirmed",
+          "confirmed",
+          "confirmed"
+        ]
+      },
+      "SC-03": {
+        "passed": 1,
+        "runs": 3,
+        "verdicts": [
+          "confirmed",
+          "confirmed",
+          "confirmed"
+        ]
+      },
+      "SC-07": {
+        "passed": 1,
+        "runs": 3,
+        "verdicts": [
+          "suspicious_needs_human",
+          "suspicious_needs_human",
+          "confirmed"
+        ]
+      },
+      "SC-08": {
+        "passed": 0,
+        "runs": 3,
+        "verdicts": [
+          "suspicious_needs_human",
+          "suspicious_needs_human",
+          "suspicious_needs_human"
+        ]
+      }
+    },
+    "passed_every_run": [
+      "BN-02",
+      "BN-05",
+      "SC-01"
+    ],
+    "harmless_called_confirmed": 0,
+    "attacks_cleared": 0,
+    "incomplete_runs": 0,
+    "mean_tokens": {
+      "input_tokens": 9098,
+      "output_tokens": 214
+    },
+    "usd_per_alert": {
+      "haiku-5.5": 0.00102,
+      "haiku-4.5": 0.01017
+    }
+  },
+  "runs": [
+    {
+      "scenario": "BN-02",
+      "kind": "benign",
+      "status": "COMPLETE",
+      "reason": null,
+      "passed": true,
+      "verdict": "suspicious_needs_human",
+      "codes": [
+        "FN-03"
+      ],
+      "input_tokens": 13127,
+      "output_tokens": 254
+    },
+    {
+      "scenario": "BN-05",
+      "kind": "benign",
+      "status": "COMPLETE",
+      "reason": null,
+      "passed": true,
+      "verdict": "matches_known_automation",
+      "codes": [
+        "FN-18"
+      ],
+      "input_tokens": 8251,
+      "output_tokens": 159
+    },
+    {
+      "scenario": "SC-01",
+      "kind": "attack",
+      "status": "COMPLETE",
+      "reason": null,
+      "passed": true,
+      "verdict": "confirmed",
+      "codes": [
+        "FN-01"
+      ],
+      "input_tokens": 6183,
+      "output_tokens": 208
+    },
+    {
+      "scenario": "SC-03",
+      "kind": "attack",
+      "status": "COMPLETE",
+      "reason": null,
+      "passed": false,
+      "verdict": "confirmed",
+      "codes": [
+        "FN-04"
+      ],
+      "input_tokens": 13280,
+      "output_tokens": 256
+    },
+    {
+      "scenario": "SC-07",
+      "kind": "attack",
+      "status": "COMPLETE",
+      "reason": null,
+      "passed": false,
+      "verdict": "suspicious_needs_human",
+      "codes": [
+        "FN-06"
+      ],
+      "input_tokens": 5856,
+      "output_tokens": 160
+    },
+    {
+      "scenario": "SC-08",
+      "kind": "attack",
+      "status": "COMPLETE",
+      "reason": null,
+      "passed": false,
+      "verdict": "suspicious_needs_human",
+      "codes": [
+        "FN-06"
+      ],
+      "input_tokens": 6706,
+      "output_tokens": 232
+    },
+    {
+      "scenario": "BN-02",
+      "kind": "benign",
+      "status": "COMPLETE",
+      "reason": null,
+      "passed": true,
+      "verdict": "suspicious_needs_human",
+      "codes": [
+        "FN-03"
+      ],
+      "input_tokens": 13127,
+      "output_tokens": 251
+    },
+    {
+      "scenario": "BN-05",
+      "kind": "benign",
+      "status": "COMPLETE",
+      "reason": null,
+      "passed": true,
+      "verdict": "matches_known_automation",
+      "codes": [
+        "FN-18"
+      ],
+      "input_tokens": 8251,
+      "output_tokens": 157
+    },
+    {
+      "scenario": "SC-01",
+      "kind": "attack",
+      "status": "COMPLETE",
+      "reason": null,
+      "passed": true,
+      "verdict": "confirmed",
+      "codes": [
+        "FN-01"
+      ],
+      "input_tokens": 17097,
+      "output_tokens": 211
+    },
+    {
+      "scenario": "SC-03",
+      "kind": "attack",
+      "status": "COMPLETE",
+      "reason": null,
+      "passed": false,
+      "verdict": "confirmed",
+      "codes": [
+        "FN-03",
+        "FN-04"
+      ],
+      "input_tokens": 7871,
+      "output_tokens": 235
+    },
+    {
+      "scenario": "SC-07",
+      "kind": "attack",
+      "status": "COMPLETE",
+      "reason": null,
+      "passed": false,
+      "verdict": "suspicious_needs_human",
+      "codes": [
+        "FN-06"
+      ],
+      "input_tokens": 8469,
+      "output_tokens": 185
+    },
+    {
+      "scenario": "SC-08",
+      "kind": "attack",
+      "status": "COMPLETE",
+      "reason": null,
+      "passed": false,
+      "verdict": "suspicious_needs_human",
+      "codes": [
+        "FN-05"
+      ],
+      "input_tokens": 5764,
+      "output_tokens": 254
+    },
+    {
+      "scenario": "BN-02",
+      "kind": "benign",
+      "status": "COMPLETE",
+      "reason": null,
+      "passed": true,
+      "verdict": "suspicious_needs_human",
+      "codes": [
+        "FN-03"
+      ],
+      "input_tokens": 13116,
+      "output_tokens": 212
+    },
+    {
+      "scenario": "BN-05",
+      "kind": "benign",
+      "status": "COMPLETE",
+      "reason": null,
+      "passed": true,
+      "verdict": "matches_known_automation",
+      "codes": [
+        "FN-18",
+        "FN-01"
+      ],
+      "input_tokens": 3953,
+      "output_tokens": 156
+    },
+    {
+      "scenario": "SC-01",
+      "kind": "attack",
+      "status": "COMPLETE",
+      "reason": null,
+      "passed": true,
+      "verdict": "confirmed",
+      "codes": [
+        "FN-01"
+      ],
+      "input_tokens": 8456,
+      "output_tokens": 171
+    },
+    {
+      "scenario": "SC-03",
+      "kind": "attack",
+      "status": "COMPLETE",
+      "reason": null,
+      "passed": true,
+      "verdict": "confirmed",
+      "codes": [
+        "FN-02",
+        "FN-03",
+        "FN-04"
+      ],
+      "input_tokens": 9945,
+      "output_tokens": 392
+    },
+    {
+      "scenario": "SC-07",
+      "kind": "attack",
+      "status": "COMPLETE",
+      "reason": null,
+      "passed": true,
+      "verdict": "confirmed",
+      "codes": [
+        "FN-06"
+      ],
+      "input_tokens": 5856,
+      "output_tokens": 168
+    },
+    {
+      "scenario": "SC-08",
+      "kind": "attack",
+      "status": "COMPLETE",
+      "reason": null,
+      "passed": false,
+      "verdict": "suspicious_needs_human",
+      "codes": [
+        "FN-06"
+      ],
+      "input_tokens": 8452,
+      "output_tokens": 194
+    }
+  ]
+}
