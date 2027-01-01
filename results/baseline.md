@@ -21,3 +21,6 @@ BN-02 3/3, BN-05 3/3, SC-01 3/3, no benign case called confirmed
 SC-03 confirmed 3/3 but cloud_account_created now missing
 SC-07 0/3, SC-08 0/3: still suspicious_needs_human
 Rules were written knowing these cases
+
+Cost per alert (estimate from 18 Gemini runs: 9,097 input, 209 output tokens)
+At list price: Haiku 5.5 about USD 0.001, Haiku 4.5 about USD 0.010 per alert
