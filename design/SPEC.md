@@ -1,6 +1,8 @@
 # SPEC: AI cloud-security triage agent (v1)
 
-Replaces design files 01 to 11 (now in `design/archive/`). Where they disagree, this page wins.
+Replaces design files 01 to 11 (kept next to it in `design/`). Where they disagree, this page wins.
+
+Updated 1 Jan 2027: region is ap-south-1 (account policy), and development runs on Gemini while the Bedrock quota is zero.
 
 ## 1. What it does
 
@@ -8,7 +10,7 @@ When something suspicious happens in a sandbox AWS account, a deterministic gate
 
 ## 2. Architecture
 
-1. A multi-region CloudTrail trail writes log files to S3 in us-east-1.
+1. A multi-region CloudTrail trail writes log files to S3 in ap-south-1. IAM events are recorded in us-east-1, which the multi-region trail covers.
 2. Each new file triggers the gate Lambda (no LLM): match rules, dedup by actor, check limits, post the alert.
 3. Admitted cases wait 5 minutes in an SQS queue.
 4. The agent Lambda runs the harness and a read-only tool server as a stdio child.
@@ -47,12 +49,13 @@ When something suspicious happens in a sandbox AWS account, a deterministic gate
 - Backup model or degraded mode.
 - Agent SDK rebuild; 2 h of written comparison only [decided: simpler].
 - Separate tool-server Lambda, unless week 7 shows a tool-limit bypass.
-- Multi-account, S3 data events, GuardDuty, web UI, VPC, Gemini.
+- Multi-account, S3 data events, GuardDuty, web UI, VPC, Gemini as the runtime model.
 
 ## 5. Decisions locked
 
-- us-east-1, Python 3.12, Slack primary, tool server on stdio (revisit week 9).
-- Final frozen eval on the `us.` inference profile.
+- ap-south-1, Python 3.12, Slack primary, tool server on stdio (revisit week 9).
+- Final frozen eval on a Bedrock inference profile available from ap-south-1 (to be checked once there is quota).
+- Until then, development and evals run on `gemini-3.1-flash-lite` (free tier).
 - Bedrock failure means alert-only. No backup model.
 - Dev and eval roles are excluded from the Bedrock-call rule by ARN; their calls feed a daily count.
 - Haiku 5.5 in CI; Sonnet 5.5 only for the final frozen run.
