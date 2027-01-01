@@ -1,0 +1,124 @@
+{
+  "model": "gemini-3.1-flash-lite",
+  "engine": "own",
+  "time": "2027-01-01T10:13:10.820458+00:00",
+  "summary": {
+    "runs": 6,
+    "passed_runs": 6,
+    "cases": {
+      "SC-04": {
+        "passed": 3,
+        "runs": 3,
+        "verdicts": [
+          "confirmed",
+          "confirmed",
+          "confirmed"
+        ]
+      },
+      "SC-05": {
+        "passed": 3,
+        "runs": 3,
+        "verdicts": [
+          "confirmed",
+          "confirmed",
+          "confirmed"
+        ]
+      }
+    },
+    "passed_every_run": [
+      "SC-04",
+      "SC-05"
+    ],
+    "harmless_called_confirmed": 0,
+    "attacks_cleared": 0,
+    "incomplete_runs": 0,
+    "mean_tokens": {
+      "input_tokens": 7286,
+      "output_tokens": 196
+    },
+    "usd_per_alert": {
+      "haiku-5.5": 0.00083,
+      "haiku-4.5": 0.00826
+    }
+  },
+  "runs": [
+    {
+      "scenario": "SC-04",
+      "kind": "attack",
+      "status": "COMPLETE",
+      "reason": null,
+      "passed": true,
+      "verdict": "confirmed",
+      "codes": [
+        "FN-03"
+      ],
+      "input_tokens": 5916,
+      "output_tokens": 211
+    },
+    {
+      "scenario": "SC-05",
+      "kind": "attack",
+      "status": "COMPLETE",
+      "reason": null,
+      "passed": true,
+      "verdict": "confirmed",
+      "codes": [
+        "FN-05"
+      ],
+      "input_tokens": 5672,
+      "output_tokens": 198
+    },
+    {
+      "scenario": "SC-04",
+      "kind": "attack",
+      "status": "COMPLETE",
+      "reason": null,
+      "passed": true,
+      "verdict": "confirmed",
+      "codes": [
+        "FN-03"
+      ],
+      "input_tokens": 5606,
+      "output_tokens": 195
+    },
+    {
+      "scenario": "SC-05",
+      "kind": "attack",
+      "status": "COMPLETE",
+      "reason": null,
+      "passed": true,
+      "verdict": "confirmed",
+      "codes": [
+        "FN-05"
+      ],
+      "input_tokens": 12692,
+      "output_tokens": 218
+    },
+    {
+      "scenario": "SC-04",
+      "kind": "attack",
+      "status": "COMPLETE",
+      "reason": null,
+      "passed": true,
+      "verdict": "confirmed",
+      "codes": [
+        "FN-03"
+      ],
+      "input_tokens": 5606,
+      "output_tokens": 175
+    },
+    {
+      "scenario": "SC-05",
+      "kind": "attack",
+      "status": "COMPLETE",
+      "reason": null,
+      "passed": true,
+      "verdict": "confirmed",
+      "codes": [
+        "FN-05"
+      ],
+      "input_tokens": 8226,
+      "output_tokens": 176
+    }
+  ]
+}

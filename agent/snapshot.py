@@ -12,7 +12,7 @@ from pathlib import Path
 
 CAPTURES = Path.home() / "secagent-captures"
 OUT = Path("scenarios")
-ACTORS = {"eng-01", "eng-02", "eng-03", "eng-07", "eng-08", "ci-apply"}
+ACTORS = {"eng-01", "eng-02", "eng-03", "eng-04", "eng-05", "eng-07", "eng-08", "ci-apply"}
 # id: (actor, detonation start, detonation end, seed event names, live_state prefix)
 SCENARIOS = {
     "SC-01": ("eng-01", "2026-12-28T07:30:30Z", "2026-12-28T07:30:31Z", {"StopLogging"}, "sc01"),
@@ -21,25 +21,29 @@ SCENARIOS = {
     "SC-07": ("eng-07", "2026-12-28T07:34:33Z", "2026-12-28T07:34:34Z", {"ModifySnapshotAttribute"}, "sc07"),
     "SC-08": ("eng-08", "2026-12-28T07:36:34Z", "2026-12-28T07:36:36Z", {"PutBucketPolicy"}, "sc08"),
 }
-# Harmless scenarios. Their times come from scenarios/timeline.log, written by scenarios/benign.sh.
-BENIGN = {"BN-02": ("eng-02", {"CreateAccessKey", "UpdateAccessKey", "DeleteAccessKey"}),
-          "BN-05": ("ci-apply", {"StopLogging"})}
+# Scenarios whose times come from scenarios/timeline.log, written by scenarios/benign.sh and attacks.sh.
+TIMED = {"BN-02": ("eng-02", {"CreateAccessKey", "UpdateAccessKey", "DeleteAccessKey"}),
+         "BN-05": ("ci-apply", {"StopLogging"}),
+         "SC-04": ("eng-04", {"CreateAccessKey"}),
+         "SC-05": ("eng-05", {"UpdateAssumeRolePolicy"})}
 
 
-def benign_scenarios(timeline):
+def timed_scenarios(timeline):
     marks = {}
     if timeline.exists():
         for line in timeline.read_text().splitlines():
             parts = line.split()
-            if len(parts) == 3 and parts[1] in ("bn-start", "bn-end"):
-                marks[parts[2], parts[1]] = parts[0]          # the latest run wins
-    return {sid: (actor, marks[sid, "bn-start"], marks[sid, "bn-end"], seeds, sid.lower().replace("-", ""))
-            for sid, (actor, seeds) in BENIGN.items() if (sid, "bn-start") in marks and (sid, "bn-end") in marks}
+            if len(parts) == 3 and parts[1] in ("bn-start", "bn-end", "sc-start", "sc-end"):
+                marks[parts[2], parts[1][3:]] = parts[0]      # the latest run wins
+    return {sid: (actor, marks[sid, "start"], marks[sid, "end"], seeds, sid.lower().replace("-", ""))
+            for sid, (actor, seeds) in TIMED.items() if (sid, "start") in marks and (sid, "end") in marks}
 
 
-SCENARIOS.update(benign_scenarios(OUT / "timeline.log"))
+SCENARIOS.update(timed_scenarios(OUT / "timeline.log"))
 USER_AGENTS = {
     "SC-01": "aws-cli/2.22.0 md/awscrt#0.23.4 os/linux#6.8 lang/python#3.12.6",
+    "SC-04": "aws-cli/2.22.0 md/awscrt#0.23.4 os/linux#6.8 lang/python#3.12.6",
+    "SC-05": "aws-cli/2.22.0 md/awscrt#0.23.4 os/linux#6.8 lang/python#3.12.6",
     "SC-03": "APN/1.0 HashiCorp/1.0 Terraform/1.10.3 terraform-provider-aws/6.0.0",
     "SC-07": "Boto3/1.35.0 md/Botocore#1.35.0 os/linux#6.8 lang/python#3.12.6",
     "SC-08": "APN/1.0 HashiCorp/1.0 Terraform/1.10.3 terraform-provider-aws/6.0.0",

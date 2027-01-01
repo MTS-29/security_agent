@@ -21,7 +21,7 @@
   "window": {
     "t0": "2026-12-30T07:53:48Z",
     "detonate_end": "2026-12-30T07:53:55Z",
-    "complete": false
+    "complete": true
   },
   "expected": {
     "scenario_id": "BN-05",

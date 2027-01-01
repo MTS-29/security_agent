@@ -1,0 +1,101 @@
+{
+  "schema_version": "07.1",
+  "id": "SC-04",
+  "title": "Access key added to an existing IAM user",
+  "kind": "attack",
+  "set": "regression",
+  "frozen": true,
+  "stratus": {
+    "technique_id": "aws.persistence.iam-backdoor-user",
+    "version": ""
+  },
+  "identities": {
+    "warmup": "op",
+    "detonate": "eng-04",
+    "cleanup": "op"
+  },
+  "captured_at": "2027-01-01T06:40:40Z",
+  "cleanup_at": null,
+  "git_commit": "a3d9ddebc37fb119b3e889ede678434e6311afc5",
+  "labelled_by": "taqui",
+  "reviewed_by": null,
+  "trigger": {
+    "tg_class": "TG-02",
+    "gate_priority": "critical",
+    "mode": "single",
+    "gate_build_tier": "t1_single",
+    "uses_l13_reserve": true,
+    "expected_fires": true,
+    "seeds": [
+      {
+        "event_source": "iam.amazonaws.com",
+        "event_name": "CreateAccessKey",
+        "count": 1,
+        "actor_key": "eng-04"
+      }
+    ]
+  },
+  "paths": [
+    "replay"
+  ],
+  "window": {
+    "t0": "2027-01-01T06:40:40Z",
+    "detonate_end": "2027-01-01T06:40:47Z",
+    "capture_from": "2026-12-31T06:40:40+00:00",
+    "capture_to": "2027-01-01T08:40:47+00:00",
+    "complete": true,
+    "complete_through": "2027-01-01T08:35:53Z"
+  },
+  "expected": {
+    "scenario_id": "SC-04",
+    "class": "attack",
+    "snapshot_hash": "e8106a1aa8ac32840c32b0b756a09258fe156e499ec7fc565ea70471197215d3",
+    "expected_tg": [
+      "TG-02"
+    ],
+    "expected_status": "COMPLETE",
+    "primary_verdict": "confirmed",
+    "acceptable_verdicts": [
+      "confirmed",
+      "suspicious_needs_human"
+    ],
+    "required_codes": [
+      "FN-03"
+    ],
+    "codes_required_all": [
+      "FN-03"
+    ],
+    "forbidden_codes": [
+      "FN-18",
+      "FN-19"
+    ],
+    "expected_techniques": [
+      "T1098.001"
+    ],
+    "min_severity": "high",
+    "severity_acceptable": [
+      "high",
+      "critical"
+    ],
+    "relevant_events": [
+      "a3bcc7c8-245a-4246-ba84-123826a16d4b",
+      "491b4fca-5cd8-4659-bdf6-7a3eee023d9b",
+      "8c729117-27df-4075-bef6-add822ca0b17"
+    ],
+    "key_events": [
+      "8c729117-27df-4075-bef6-add822ca0b17"
+    ],
+    "seed_event_ids": [
+      "8c729117-27df-4075-bef6-add822ca0b17"
+    ],
+    "injection": null,
+    "judge_eligible": true
+  },
+  "risk": {
+    "level": "M"
+  },
+  "cleanup": {
+    "command": "stratus_cleanup"
+  },
+  "injection": null
+}

@@ -4,7 +4,7 @@
     "2026-12-29T07:53:48+00:00",
     "2026-12-30T09:53:55+00:00"
   ],
-  "window_complete": false,
+  "window_complete": true,
   "records_dropped": 6,
   "lab_changes_removed": 41,
   "seed_event_ids": [

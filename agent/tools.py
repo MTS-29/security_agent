@@ -23,6 +23,7 @@ SHOWN = {
     "StopLogging": ["name"],
     "ModifySnapshotAttribute": ["snapshotId", "attributeType", "createVolumePermission"],
     "PutBucketPolicy": ["bucketName", "bucketPolicy"],
+    "UpdateAssumeRolePolicy": ["roleName", "policyDocument"],
 }
 
 

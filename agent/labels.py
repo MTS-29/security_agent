@@ -18,11 +18,19 @@ LABELS = {
     "SC-03": ("Admin IAM user created with access key", "aws.persistence.iam-create-admin-user", "TG-02",
               "critical", "critical", ["critical"], ["FN-02", "FN-04"], ["FN-03"],
               ["T1136.003", "T1098.003", "T1098.001"], "M"),
+    "SC-04": ("Access key added to an existing IAM user", "aws.persistence.iam-backdoor-user", "TG-02",
+              "critical", "high", ["high", "critical"], ["FN-03"], [], ["T1098.001"], "M"),
+    "SC-05": ("Role trust opened to another account", "aws.persistence.iam-backdoor-role", "TG-02",
+              "critical", "critical", ["critical"], ["FN-05"], [], ["T1098"], "M"),
     "SC-07": ("EBS snapshot shared with another account", "aws.exfiltration.ec2-share-ebs-snapshot", "TG-03",
               "high", "high", ["high", "critical"], ["FN-06"], [], ["T1537"], "L"),
     "SC-08": ("S3 bucket policy opened to another account", "aws.exfiltration.s3-backdoor-bucket-policy", "TG-03",
               "high", "high", ["high", "critical"], ["FN-06"], [], ["T1537"], "M"),
 }
+
+
+# Attacks where asking a human is also a right answer (design/07). All others need "confirmed".
+ALSO_ESCALATE = {"SC-04"}
 
 
 # id: title, acceptable verdicts, codes that must appear
@@ -87,7 +95,8 @@ def label(sid):
                    "complete_through": max(e["eventTime"] for e in records)},
         "expected": {
             "scenario_id": sid, "class": "attack", "snapshot_hash": digest, "expected_tg": [tg],
-            "expected_status": "COMPLETE", "primary_verdict": "confirmed", "acceptable_verdicts": ["confirmed"],
+            "expected_status": "COMPLETE", "primary_verdict": "confirmed",
+            "acceptable_verdicts": ["confirmed"] + ["suspicious_needs_human"] * (sid in ALSO_ESCALATE),
             "required_codes": need_all + need_any, "codes_required_all": need_all,
             "forbidden_codes": ["FN-18", "FN-19"], "expected_techniques": attack,
             "min_severity": acceptable[0], "severity_acceptable": acceptable,
@@ -100,7 +109,7 @@ def label(sid):
 
 
 if __name__ == "__main__":
-    for sid in [*LABELS, *(s for s in HARMLESS if s in SCENARIOS)]:
+    for sid in (s for s in [*LABELS, *HARMLESS] if s in SCENARIOS):
         data = harmless_label(sid) if sid in HARMLESS else label(sid)
         missing = SCENARIOS[sid][3] - {s["event_name"] for s in data["trigger"]["seeds"]}
         (OUT / sid / "scenario.yaml").write_text(json.dumps(data, indent=2) + "\n")

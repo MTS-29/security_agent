@@ -101,7 +101,7 @@ class Ledger:
         """Allow-list. Policy documents and account IDs are reduced to counts (CTX-06, CTX-08)."""
         out = {}
         for key, value in request.items():
-            if key in ("userName", "bucketName", "attributeType", "status"):
+            if key in ("userName", "roleName", "bucketName", "attributeType", "status"):
                 out[key] = safe_name(value)
             elif key == "key_created_in_window":
                 out[key] = value is True
@@ -113,7 +113,7 @@ class Ledger:
                 added = ((value or {}).get("add") or {}).get("items") or []
                 out["accounts_added"] = sum(1 for i in added if i.get("userId") not in (None, self.account))
                 out["made_public"] = any(i.get("group") == "all" for i in added)
-            elif key == "bucketPolicy":
+            elif key in ("bucketPolicy", "policyDocument"):
                 out.update(self.policy_facts(value))
         return out
 
