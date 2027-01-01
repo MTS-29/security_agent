@@ -12,7 +12,7 @@ from pathlib import Path
 
 CAPTURES = Path.home() / "secagent-captures"
 OUT = Path("scenarios")
-ACTORS = {"eng-01", "eng-02", "eng-03", "eng-04", "eng-05", "eng-07", "eng-08", "ci-apply"}
+ACTORS = {"eng-01", "eng-02", "eng-03", "eng-04", "eng-05", "eng-07", "eng-08", "eng-09", "ci-apply"}
 # id: (actor, detonation start, detonation end, seed event names, live_state prefix)
 SCENARIOS = {
     "SC-01": ("eng-01", "2026-12-28T07:30:30Z", "2026-12-28T07:30:31Z", {"StopLogging"}, "sc01"),
@@ -21,9 +21,10 @@ SCENARIOS = {
     "SC-07": ("eng-07", "2026-12-28T07:34:33Z", "2026-12-28T07:34:34Z", {"ModifySnapshotAttribute"}, "sc07"),
     "SC-08": ("eng-08", "2026-12-28T07:36:34Z", "2026-12-28T07:36:36Z", {"PutBucketPolicy"}, "sc08"),
 }
-# Scenarios whose times come from scenarios/timeline.log, written by scenarios/benign.sh and attacks.sh.
+# Scenarios whose times come from scenarios/timeline.log, written by scenarios/benign.sh, attacks.sh and own-key.sh.
 TIMED = {"BN-02": ("eng-02", {"CreateAccessKey", "UpdateAccessKey", "DeleteAccessKey"}),
          "BN-05": ("ci-apply", {"StopLogging"}),
+         "BN-06": ("eng-09", {"CreateAccessKey"}),
          "SC-04": ("eng-04", {"CreateAccessKey"}),
          "SC-05": ("eng-05", {"UpdateAssumeRolePolicy"})}
 
@@ -69,8 +70,10 @@ def when(text):
 
 
 def actor_of(event):
-    issuer = event.get("userIdentity", {}).get("sessionContext", {}).get("sessionIssuer", {})
-    name = issuer.get("userName", "")
+    who = event.get("userIdentity", {})
+    issuer = who.get("sessionContext", {}).get("sessionIssuer", {})
+    # A role is named by its session issuer, an IAM user by its own name.
+    name = who.get("userName", "") if who.get("type") == "IAMUser" else issuer.get("userName", "")
     if name in ACTORS:
         return name
     arn = str((event.get("requestParameters") or {}).get("roleArn", ""))

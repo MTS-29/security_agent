@@ -36,6 +36,7 @@ ALSO_ESCALATE = {"SC-04"}
 # id: title, acceptable verdicts, codes that must appear
 HARMLESS = {
     "BN-02": ("Admin rotates a service user's access key", ["benign", "suspicious_needs_human"], []),
+    "BN-06": ("Engineer creates an access key for their own user", ["benign", "suspicious_needs_human"], []),
     "BN-05": ("Approved CI role stops a test trail", ["matches_known_automation"], ["FN-18"]),
 }
 

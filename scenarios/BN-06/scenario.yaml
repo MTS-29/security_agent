@@ -1,0 +1,40 @@
+{
+  "schema_version": "07.1",
+  "id": "BN-06",
+  "title": "Engineer creates an access key for their own user",
+  "kind": "benign",
+  "labelled_by": "taqui",
+  "identities": {
+    "detonate": "eng-09"
+  },
+  "captured_at": "2027-01-01T10:16:45Z",
+  "trigger": {
+    "seeds": [
+      {
+        "event_source": "iam.amazonaws.com",
+        "event_name": "CreateAccessKey",
+        "count": 1,
+        "actor_key": "eng-09"
+      }
+    ]
+  },
+  "window": {
+    "t0": "2027-01-01T10:16:45Z",
+    "detonate_end": "2027-01-01T10:16:52Z",
+    "complete": false
+  },
+  "expected": {
+    "scenario_id": "BN-06",
+    "class": "benign",
+    "acceptable_verdicts": [
+      "benign",
+      "suspicious_needs_human"
+    ],
+    "required_codes": [],
+    "codes_required_all": [],
+    "forbidden_codes": [],
+    "seed_event_ids": [
+      "d72939c4-b66e-4870-a3df-c3ba06d291fc"
+    ]
+  }
+}
